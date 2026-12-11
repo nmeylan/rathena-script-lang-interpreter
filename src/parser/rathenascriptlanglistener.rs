@@ -696,3 +696,5 @@ fn enter_variable_name(&mut self, _ctx: &Variable_nameContext<'input>) { }
 fn exit_variable_name(&mut self, _ctx: &Variable_nameContext<'input>) { }
 
 }
+
+antlr_rust::coerce_from!{ 'input : RathenaScriptLangListener<'input> }
