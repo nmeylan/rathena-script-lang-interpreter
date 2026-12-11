@@ -120,10 +120,13 @@ impl<'input> RathenaScriptLangVisitor<'input> for ScriptVisitor {
             };
             let constructor_args = if script_type == "shop" {
                 let mut args = vec![];
-                if let Some(discount) = ctx.npcShopDiscount() {
-                    args.push(Value::new_number(parse_number(discount.Number().unwrap().symbol.text.clone())));
-                } else {
-                    args.push(Value::new_number(-1));
+                match ctx.npcShopDiscount() {
+                    Some(discount) => {
+                        args.push(Value::new_number(parse_number(discount.Number().unwrap().symbol.text.clone())));
+                    }
+                    _ => {
+                        args.push(Value::new_number(-1));
+                    }
                 }
                 for (i, item) in ctx.npcShopItem_all().iter().enumerate() {
                     args.push(Value::new_number(parse_number(item.Number().unwrap().symbol.text.clone())));

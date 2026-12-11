@@ -1237,13 +1237,16 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
                     let (_switch_expression_op_code, _) = self.current_chunk().clone_op_code_at(switch_expression_index);
                     let last_op_code_index_before_case = self.current_chunk().last_op_code_index();
                     if label.Case().is_some() {
-                        if let Some(constant_expression) = label.constantExpression().as_ref() {
-                            self.visit_constantExpression(constant_expression);
-                        } else if let Some(label_expression) = label.Label() {
-                            // Load constant e.g: Job_novice
-                            let reference = self.current_chunk().add_constant(Constant::String(label_expression.get_text().replace(":", "")));
-                            self.current_chunk().emit_op_code(LoadConstant(reference), self.compilation_details_from_context(label.as_ref()));
-                            self.current_chunk().emit_op_code(LoadGlobal, self.compilation_details_from_context(label.as_ref()));
+                        match label.constantExpression().as_ref() {
+                            Some(constant_expression) => {
+                                self.visit_constantExpression(constant_expression);
+                            }
+                            _ => if let Some(label_expression) = label.Label() {
+                                // Load constant e.g: Job_novice
+                                let reference = self.current_chunk().add_constant(Constant::String(label_expression.get_text().replace(":", "")));
+                                self.current_chunk().emit_op_code(LoadConstant(reference), self.compilation_details_from_context(label.as_ref()));
+                                self.current_chunk().emit_op_code(LoadGlobal, self.compilation_details_from_context(label.as_ref()));
+                            }
                         }
                         case_condition_op_code_count.push(self.current_chunk().last_op_code_index() - last_op_code_index_before_case);
                         self.type_checker.drop_current_type(ctx);
