@@ -17,7 +17,7 @@ use crate::lang::compiler::CompilationDetail;
 use crate::lang::error::{RuntimeError, TemporaryRuntimeError};
 
 use crate::lang::noop_hasher::NoopHasher;
-use crate::lang::thread::Thread;
+use crate::lang::thread::{Thread, ThreadConstant};
 
 use crate::lang::value::{Constant, Native, Value, ValueRef, ValueType, Variable};
 use crate::util::file::read_lines;
@@ -212,7 +212,7 @@ impl Vm {
         }
     }
 
-    pub fn execute_main_script(vm: Arc<Vm>, native_method_handler: Box<&dyn NativeMethodHandler>, thread_constants: Vec<u32>) -> Result<(), RuntimeError> {
+    pub fn execute_main_script(vm: Arc<Vm>, native_method_handler: Box<&dyn NativeMethodHandler>, thread_constants: Vec<ThreadConstant>) -> Result<(), RuntimeError> {
         let mut thread = Thread::new(vm.clone(), vm.debug_flag);
         Self::set_thread_constants(thread_constants, &mut thread);
         let instance = vm.classes_pool.read().unwrap().get("_MainScript").as_ref().unwrap().new_instance();
@@ -222,7 +222,7 @@ impl Vm {
         })
     }
 
-    pub fn repl(vm: Arc<Vm>, class_file: &ClassFile, native_method_handler: Box<&dyn NativeMethodHandler>, thread_constants: Vec<u32>) -> Result<(), RuntimeError> {
+    pub fn repl(vm: Arc<Vm>, class_file: &ClassFile, native_method_handler: Box<&dyn NativeMethodHandler>, thread_constants: Vec<ThreadConstant>) -> Result<(), RuntimeError> {
         let mut thread = Thread::new(vm.clone(), vm.debug_flag);
         Self::set_thread_constants(thread_constants, &mut thread);
         thread.disable_stacktrace();
@@ -238,7 +238,7 @@ impl Vm {
         })
     }
 
-    pub fn repl_on_registered_class(vm: Arc<Vm>, classname: &str, native_method_handler: Box<&dyn NativeMethodHandler>, thread_constants: Vec<u32>) -> Result<(), RuntimeError> {
+    pub fn repl_on_registered_class(vm: Arc<Vm>, classname: &str, native_method_handler: Box<&dyn NativeMethodHandler>, thread_constants: Vec<ThreadConstant>) -> Result<(), RuntimeError> {
         let mut thread = Thread::new(vm.clone(), vm.debug_flag);
         Self::set_thread_constants(thread_constants, &mut thread);
         thread.disable_stacktrace();
@@ -251,7 +251,7 @@ impl Vm {
         })
     }
 
-    pub fn run_main_function(vm: Arc<Vm>, class_reference: u64, instance_reference: u64, native_method_handler: Box<&dyn NativeMethodHandler>, thread_constants: Vec<u32>) -> Result<(), RuntimeError> {
+    pub fn run_main_function(vm: Arc<Vm>, class_reference: u64, instance_reference: u64, native_method_handler: Box<&dyn NativeMethodHandler>, thread_constants: Vec<ThreadConstant>) -> Result<(), RuntimeError> {
         let instance = vm.get_instance_from_heap(class_reference, instance_reference).map_err(|e| RuntimeError::from_temporary(CompilationDetail::new_empty(), vec![], e))?;
         let debug_flag = vm.debug_flag;
         let mut thread = Thread::new(vm, debug_flag);
@@ -262,7 +262,7 @@ impl Vm {
         })
     }
 
-    fn set_thread_constants(thread_constants: Vec<u32>, thread: &mut Thread) {
+    fn set_thread_constants<'constant>(thread_constants: Vec<ThreadConstant<'constant>>, thread: &mut Thread<'constant>) {
         let mut i = 0;
         for thread_constant in thread_constants {
             thread.set_constant(i, thread_constant);

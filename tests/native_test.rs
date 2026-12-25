@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicI32};
 use std::sync::atomic::Ordering::Relaxed;
 use rathena_script_lang_interpreter::lang::compiler;
+use rathena_script_lang_interpreter::lang::thread::ThreadConstant;
 use rathena_script_lang_interpreter::lang::value::Value;
 
 
@@ -84,4 +85,27 @@ fn implode_test() {
     Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
     // Then
     assert_eq!(String::from("Hello World this is implode function"), events.lock().unwrap().get("a").unwrap().value.string_value().unwrap().clone());
+}
+#[test]
+fn native_handler_can_be_reused_with_different_thread_constants() {
+    // Given
+    let received = Arc::new(Mutex::new(vec![]));
+    let received_clone = received.clone();
+    let script = compile_script(r#"vm_dump_var("a", 1);"#, compiler::DebugFlag::None.value()).unwrap();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    let vm_hook = VmHook::new_with_custom_handler(
+        Box::new(|_| {}),
+        Box::new(move |_, thread| {
+            received_clone.lock().unwrap().push((thread.get_constant(0), thread.get_constant_reference::<String>(1).cloned(), thread.get_constant_reference::<u32>(1).copied()));
+            false
+        }),
+    );
+    Vm::bootstrap_without_init(vm.clone(), script);
+    // When
+    for (number, reference) in [(1, "first".to_string()), (2, "second".to_string())] {
+        Vm::repl_on_registered_class(vm.clone(), "_MainScript", Box::new(&vm_hook), vec![ThreadConstant::Number(number), ThreadConstant::Reference(&reference)]).unwrap();
+    }
+    Vm::repl_on_registered_class(vm.clone(), "_MainScript", Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(*received.lock().unwrap(), vec![(1, Some("first".to_string()), None), (2, Some("second".to_string()), None), (0, None, None)]);
 }

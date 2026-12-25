@@ -1,4 +1,5 @@
 use std::{io, mem};
+use std::any::Any;
 
 
 use std::sync::{Arc};
@@ -28,7 +29,14 @@ pub enum CallFrameBreak {
     End,
 }
 
-pub struct Thread {
+/// Data given by the caller for one execution, only accessible from native method handler
+#[derive(Clone, Copy)]
+pub enum ThreadConstant<'constant> {
+    Number(u32),
+    Reference(&'constant (dyn Any + Send + Sync)),
+}
+
+pub struct Thread<'constant> {
     pub(crate) debug_flag: u16,
     pub vm: Arc<Vm>,
     pub(crate) stack: Stack,
@@ -36,10 +44,10 @@ pub struct Thread {
     pub(crate) stack_traces: Vec<StackTrace>,
     pub aborted: AtomicBool,
     pub fill_stacktrace: bool,
-    pub constants: [u32; 16],
+    pub constants: [ThreadConstant<'constant>; 16],
 }
 
-impl Thread {
+impl<'constant> Thread<'constant> {
     pub fn new(vm: Arc<Vm>, debug_flag: u16) -> Self {
         let stack = Stack::new(128);
         Self {
@@ -49,7 +57,7 @@ impl Thread {
             current_source_line: CompilationDetail::new_empty(),
             stack_traces: vec![],
             aborted: Default::default(),
-            constants: [0; 16],
+            constants: [ThreadConstant::Number(0); 16],
             fill_stacktrace: true,
         }
     }
@@ -57,12 +65,23 @@ impl Thread {
     pub fn disable_stacktrace(&mut self) {
         self.fill_stacktrace = false;
     }
-    pub fn set_constant(&mut self, index: usize, value: u32) {
+    pub fn set_constant(&mut self, index: usize, value: ThreadConstant<'constant>) {
         self.constants[index] = value;
     }
 
     pub fn get_constant(&self, index: usize) -> u32 {
-        self.constants[index]
+        match self.constants[index] {
+            ThreadConstant::Number(value) => value,
+            ThreadConstant::Reference(_) => panic!("Thread constant {} is a reference, not a number", index),
+        }
+    }
+
+    /// None when the constant is not a reference to a `T`
+    pub fn get_constant_reference<T: Any>(&self, index: usize) -> Option<&'constant T> {
+        match self.constants[index] {
+            ThreadConstant::Number(_) => None,
+            ThreadConstant::Reference(value) => value.downcast_ref::<T>(),
+        }
     }
 
     pub fn run_main(&mut self, instance: Arc<Instance>, native_method_handler: Box<&dyn NativeMethodHandler>) -> Result<(), RuntimeError> {
