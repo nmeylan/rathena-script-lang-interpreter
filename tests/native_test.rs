@@ -87,6 +87,26 @@ fn implode_test() {
     assert_eq!(String::from("Hello World this is implode function"), events.lock().unwrap().get("a").unwrap().value.string_value().unwrap().clone());
 }
 #[test]
+fn input_variable_is_read_by_its_exact_name() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    input .@a;
+    .@a$ = "x";
+    vm_dump_var("number", .@a);
+    vm_dump_var("string", .@a$);
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(10, events.lock().unwrap().get("number").unwrap().value.number_value().unwrap());
+    assert_eq!(String::from("x"), events.lock().unwrap().get("string").unwrap().value.string_value().unwrap().clone());
+}
+#[test]
 fn native_handler_can_be_reused_with_different_thread_constants() {
     // Given
     let received = Arc::new(Mutex::new(vec![]));

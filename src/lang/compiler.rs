@@ -417,9 +417,11 @@ impl Compiler {
     }
 
     fn load_variable<'input>(&mut self, variable: &Variable, variable_ctx: &VariableContext, node: &(dyn RathenaScriptLangParserContext<'input> + 'input)) {
+        // Written by a native through its name: read it by its exact name. The lookups below ignore the type, they can return ".@a" for ".@a$"
+        let is_written_output = self.current_chunk().dynamically_defined_variable_contains(Vm::calculate_hash(variable));
         match variable.scope {
             Scope::Npc => {
-                if let Ok(reference) = self.current_class().load_variable(variable, Scope::Npc) {
+                if !is_written_output && let Ok(reference) = self.current_class().load_variable(variable, Scope::Npc) {
                     self.current_chunk().emit_op_code(LoadStatic(reference), self.compilation_details_from_context(node));
                 } else {
                     // TODO fix
@@ -428,7 +430,7 @@ impl Compiler {
                 }
             }
             Scope::Instance => {
-                if let Ok(reference) = self.current_class().load_variable(variable, Scope::Instance) {
+                if !is_written_output && let Ok(reference) = self.current_class().load_variable(variable, Scope::Instance) {
                     self.current_chunk().emit_op_code(LoadInstance(reference), self.compilation_details_from_context(node));
                 } else {
                     // TODO fix
@@ -437,14 +439,14 @@ impl Compiler {
                 }
             }
             Scope::Local => {
-                if let Ok(reference) = self.current_chunk().load_local(variable) {
+                if !is_written_output && let Ok(reference) = self.current_chunk().load_local(variable) {
                     self.current_chunk().emit_op_code(LoadLocal(reference), self.compilation_details_from_context(node));
                 } else {
                     let variable_ref = Vm::calculate_hash(variable);
                     self.current_chunk().add_undefined_variable(variable_ref);
                     // When using setd for local scope we have no way to know if variable is defined or not without evaluating the setd expression, which is done at runtime.
                     // So we disable variable existence check in this case
-                    if self.current_chunk().local_setd_len() > 0 || self.current_chunk().dynamically_defined_variable_contains(variable_ref) {
+                    if self.current_chunk().local_setd_len() > 0 || is_written_output {
                         self.current_chunk().emit_op_code(LoadLocal(variable_ref), self.compilation_details_from_context(node));
                     } else {
                         self.register_error(CompilationErrorType::UndefinedVariable, node, format!("Variable \"{}\" is undefined.", variable.to_script_identifier()));
