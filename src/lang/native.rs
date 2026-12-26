@@ -172,6 +172,9 @@ pub(crate) fn handle_native_method(thread: &Thread, native: &Native, class: &Cla
         "explode" => {
             explode(thread, native, class, instance, call_frame, native_method_handler, &arguments)?
         }
+        "sscanf" => {
+            sscanf(thread, native, class, instance, call_frame, native_method_handler, &arguments)?
+        }
         _ => {
             return Err(RuntimeError::new_string(thread.current_source_line.clone(), thread.stack_traces.clone(), format!("Native function {} is not handled yet!", native.name)));
         }
@@ -319,6 +322,78 @@ fn explode(thread: &Thread, native: &Native, class: &Class, instance: &mut Optio
         callback(array.as_ref().clone());
     }
     Ok(())
+}
+
+fn sscanf(thread: &Thread, native: &Native, class: &Class, instance: &mut Option<Arc<Instance>>, call_frame: &mut CallFrame, native_method_handler: &&dyn NativeMethodHandler, arguments: &[Value]) -> Result<(), RuntimeError> {
+    let string = string_argument(thread, native, arguments, 0)?;
+    let format = string_argument(thread, native, arguments, 1)?;
+    // The compiler replaced the next arguments by the variable names
+    let outputs = &arguments[2..];
+    let (values, result) = scan(&string, &format, outputs.len()).map_err(|message| thread.new_runtime_error(message))?;
+    let mut values = values.into_iter();
+    for output in outputs {
+        let variable = Variable::from_string(output.string_value().unwrap());
+        let value = if let Some(value) = values.next() {
+            value
+        } else if variable.scope != Scope::Local || call_frame.get_local(Vm::calculate_hash(&variable)).is_some_and(|local| local.value_ref.is_set()) {
+            continue;
+        } else if variable.value_ref.is_string() {
+            Value::new_string(String::new())
+        } else {
+            Value::new_number(0)
+        };
+        thread.push_constant_on_stack(value);
+        let owner_reference = call_frame.hash_code(); // only used for arrays
+        thread.variable_assign_reference(class, instance, call_frame, native_method_handler, variable, owner_reference)?;
+    }
+    thread.push_constant_on_stack(Value::new_number(result));
+    Ok(())
+}
+
+// Returns the values converted before the first failure, and the result of sscanf: the number of values, or -1 when a conversion failed
+fn scan(mut input: &str, format: &str, max_values: usize) -> Result<(Vec<Value>, i32), String> {
+    let mut values = vec![];
+    if input.is_empty() && !format.is_empty() {
+        return Ok((values, -1));
+    }
+    let mut is_matching = true;
+    let mut format_chars = format.chars();
+    while let Some(format_char) = format_chars.next() {
+        if format_char.is_ascii_whitespace() {
+            input = input.trim_ascii_start();
+            continue;
+        }
+        let conversion = if format_char == '%' {
+            input = input.trim_ascii_start();
+            format_chars.next()
+        } else {
+            Some('%')
+        };
+        let converted = match conversion {
+            Some('%') => { // text of the format, or %%
+                match input.strip_prefix(format_char) {
+                    Some(rest) => input = rest,
+                    None => is_matching = false, // makes the next conversion fail. After the last conversion it is ignored, like in C
+                }
+                continue;
+            }
+            Some('d') => parse_integer(input, 10).map(|(value, length)| (Value::new_number(value as i32), length)),
+            Some('s') => {
+                let length = input.find(|c: char| c.is_ascii_whitespace()).unwrap_or(input.len());
+                (length > 0).then(|| (Value::new_string(input[..length].to_string()), length))
+            }
+            _ => return Err(format!("sscanf only supports %d, %s and %% in format \"{}\"", format)),
+        };
+        match converted {
+            Some((value, length)) if is_matching && values.len() < max_values => {
+                values.push(value);
+                input = &input[length..];
+            }
+            _ => return Ok((values, -1)),
+        }
+    }
+    let result = values.len() as i32;
+    Ok((values, result))
 }
 
 fn getvariableofnpc(thread: &Thread, instance: &Option<Arc<Instance>>, call_frame: &mut CallFrame, arguments: Vec<Value>) -> Result<(), RuntimeError> {

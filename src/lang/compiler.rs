@@ -505,10 +505,11 @@ impl Compiler {
                     self.visit_conditionalExpression(expr);
                 }
             }
-        } else if native.name == "explode" {
+        } else if native.name == "explode" || native.name == "sscanf" {
             // Output variables are written, not read: they are declared here, and the native receives their name instead of their value.
             for (i, expr) in argumentsList.as_ref().unwrap().conditionalExpression_all().iter().enumerate() {
-                if i == 0 {
+                let is_output = if native.name == "explode" { i == 0 } else { i >= 2 };
+                if is_output {
                     let variable_identifier = expr.get_text();
                     let name = variable_identifier.trim_start_matches(['.', '@', '$', '#', '\'']);
                     let name = name.strip_suffix('$').unwrap_or(name);
