@@ -515,8 +515,8 @@ fn inarray(thread: &Thread, arguments: &[Value], arguments_ref: Vec<Option<u64>>
         (*owner_reference, *reference)
     };
     let reference_to_find = arguments_ref[1].unwrap();
-    let array = thread.vm.array_from_heap_reference(owner_reference, reference).unwrap();
-    let index = array.index_of(reference_to_find);
+    let index = thread.vm.array_from_heap_reference(owner_reference, reference)
+        .map_or(-1, |array| array.index_of(reference_to_find));
     let index_constant_ref = thread.vm.add_in_constant_pool(Value::Number(Some(index as i32)));
     thread.stack.push(StackEntry::ConstantPoolReference(index_constant_ref));
     Ok(())
@@ -549,7 +549,10 @@ fn countinarray_values(thread: &Thread, argument: &Value, argument_ref: Option<u
         Value::ArrayEntry(Some((owner_reference, reference, _, index))) => (*owner_reference, *reference, *index),
         _ => return (argument.is_string(), vec![argument_ref.unwrap()], 0)
     };
-    let array = thread.vm.array_from_heap_reference(owner_reference, reference).unwrap();
+    // An array whose filling code never ran is not in the heap: it is empty
+    let Ok(array) = thread.vm.array_from_heap_reference(owner_reference, reference) else {
+        return (false, vec![], 0);
+    };
     let is_string = array.value_type.match_value(&Value::new_empty_string());
     // An array element without value reads as "" or 0
     let default_reference = Vm::calculate_hash(&if is_string { Constant::String(String::new()) } else { Constant::Number(0) });

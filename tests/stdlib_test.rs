@@ -365,3 +365,33 @@ fn countinarray_with_wrong_index_or_type() {
     assert_eq!("countinarray start index should be lower than array size", negative_index_error.message);
     assert_eq!("countinarray arguments should be both strings or both numbers", different_types_error.message);
 }
+
+#[test]
+fn search_in_array_never_filled() {
+    // Given
+    let without_other_array = r#"
+    if (0) {
+        setarray .@a[0], 1;
+    }
+    vm_dump_var("array_first", countinarray(.@a, 1));
+    vm_dump_var("array_second", countinarray(1, .@a));
+    vm_dump_var("inarray", inarray(.@a, 1));
+    "#;
+    let with_other_array = r#"
+    setarray .@filled[0], 1, 2;
+    if (0) {
+        setarray .@a[0], 1;
+    }
+    vm_dump_var("array_first", countinarray(.@a, .@filled));
+    vm_dump_var("array_second", countinarray(.@filled, .@a));
+    vm_dump_var("inarray", inarray(.@a, 1));
+    "#;
+    for script in [without_other_array, with_other_array] {
+        // When
+        let values = run_script(script).unwrap();
+        // Then
+        assert_eq!(Value::new_number(0), values["array_first"]);
+        assert_eq!(Value::new_number(0), values["array_second"]);
+        assert_eq!(Value::new_number(-1), values["inarray"]);
+    }
+}

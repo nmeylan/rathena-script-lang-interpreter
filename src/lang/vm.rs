@@ -420,7 +420,9 @@ impl Vm {
 
     pub fn array_from_heap_reference(&self, owner_reference: u64, reference: u64) -> Result<Arc<Array>, TemporaryRuntimeError> {
         if let Some(owner_entries) = self.heap.read().unwrap().get(&owner_reference) {
-            return Ok(owner_entries.read().unwrap().get(&reference).cloned().unwrap().get_array().unwrap());
+            if let Some(entry) = owner_entries.read().unwrap().get(&reference).cloned() {
+                return Ok(entry.get_array().unwrap());
+            }
         }
         Err(TemporaryRuntimeError::new_string(format!("Array was not found from heap reference ({},{})", owner_reference, reference)))
     }
