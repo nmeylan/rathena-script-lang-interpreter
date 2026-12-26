@@ -291,3 +291,77 @@ fn string_search_natives_with_empty_search_or_zero_count() {
     assert_eq!("countstr second argument should not be empty", countstr_empty_search_error.message);
     assert_eq!("replacestr fifth argument should not be 0", replacestr_zero_count_error.message);
 }
+
+#[test]
+fn countinarray() {
+    // Given
+    let script = r#"
+    setarray .@card[0], 0, 4001, 4002, 4001;
+    .@enchant_id = 4001;
+    setarray .@a[0], 1, 1, 2;
+    setarray .@b[0], 1, 1, 2;
+    setarray .@names$[0], "x", "y", "x";
+    setarray $global[0], 4001, 5, 4001;
+    .@partly_filled[3] = 7;
+    .@partly_filled_names$[2] = "x";
+    .@empty[0] = 1;
+    deletearray .@empty[0], 1;
+    vm_dump_var("from_index_0", countinarray(.@card[0], .@enchant_id));
+    vm_dump_var("from_index_2", countinarray(.@card[2], .@enchant_id));
+    vm_dump_var("whole_arrays", countinarray(.@a, .@b));
+    vm_dump_var("from_index_2_both", countinarray(.@a[2], .@b[2]));
+    vm_dump_var("scalar_first", countinarray(.@enchant_id, .@card));
+    vm_dump_var("scalars", countinarray(.@enchant_id, 4001));
+    vm_dump_var("getd", countinarray(.@card, getd(".@enchant_id")));
+    vm_dump_var("strings", countinarray(.@names$, "x"));
+    vm_dump_var("zero", countinarray(.@card, 0));
+    vm_dump_var("global", countinarray($global[0], .@enchant_id));
+    vm_dump_var("number_without_value", countinarray(.@partly_filled[0], 0));
+    vm_dump_var("string_without_value", countinarray(.@partly_filled_names$[0], ""));
+    vm_dump_var("empty", countinarray(.@empty, 1));
+    vm_dump_var("empty_before_other_checks", countinarray(.@empty[5], "x"));
+    "#;
+    // When
+    let values = run_script(script).unwrap();
+    // Then
+    assert_eq!(Value::new_number(2), values["from_index_0"]);
+    assert_eq!(Value::new_number(1), values["from_index_2"]);
+    assert_eq!(Value::new_number(5), values["whole_arrays"]);
+    assert_eq!(Value::new_number(1), values["from_index_2_both"]);
+    assert_eq!(Value::new_number(2), values["scalar_first"]);
+    assert_eq!(Value::new_number(1), values["scalars"]);
+    assert_eq!(Value::new_number(2), values["getd"]);
+    assert_eq!(Value::new_number(2), values["strings"]);
+    assert_eq!(Value::new_number(1), values["zero"]);
+    assert_eq!(Value::new_number(2), values["global"]);
+    assert_eq!(Value::new_number(3), values["number_without_value"]);
+    assert_eq!(Value::new_number(2), values["string_without_value"]);
+    assert_eq!(Value::new_number(0), values["empty"]);
+    assert_eq!(Value::new_number(0), values["empty_before_other_checks"]);
+}
+
+#[test]
+fn countinarray_with_wrong_index_or_type() {
+    // Given
+    let index_after_end = r#"
+    setarray .@a[0], 1, 2;
+    vm_dump_var("count", countinarray(.@a[2], 1));
+    "#;
+    let negative_index = r#"
+    setarray .@a[0], 1, 2;
+    .@index = -1;
+    vm_dump_var("count", countinarray(1, .@a[.@index]));
+    "#;
+    let different_types = r#"
+    setarray .@a[0], 1, 2;
+    vm_dump_var("count", countinarray(.@a, "1"));
+    "#;
+    // When
+    let index_after_end_error = run_script(index_after_end).err().unwrap();
+    let negative_index_error = run_script(negative_index).err().unwrap();
+    let different_types_error = run_script(different_types).err().unwrap();
+    // Then
+    assert_eq!("countinarray start index should be lower than array size", index_after_end_error.message);
+    assert_eq!("countinarray start index should be lower than array size", negative_index_error.message);
+    assert_eq!("countinarray arguments should be both strings or both numbers", different_types_error.message);
+}

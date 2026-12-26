@@ -11,7 +11,7 @@ use crate::lang::error::RuntimeError;
 use crate::lang::stack::StackEntry;
 use crate::lang::stack::StackEntry::ConstantPoolReference;
 use crate::lang::thread::Thread;
-use crate::lang::value::{Native, Scope, Value, Variable};
+use crate::lang::value::{Constant, Native, Scope, Value, Variable};
 use crate::lang::vm::{Hashcode, NativeMethodHandler, Vm};
 
 pub(crate) fn handle_native_method(thread: &Thread, native: &Native, class: &Class, instance: &mut Option<Arc<Instance>>, call_frame: &mut CallFrame, arguments: Vec<Value>, arguments_ref: Vec<Option<u64>>, native_method_handler: &&dyn NativeMethodHandler) -> Result<(), RuntimeError> {
@@ -42,6 +42,9 @@ pub(crate) fn handle_native_method(thread: &Thread, native: &Native, class: &Cla
         }
         "inarray" => {
             inarray(thread, &arguments, arguments_ref)?
+        }
+        "countinarray" => {
+            countinarray(thread, &arguments, &arguments_ref)?
         }
         "copyarray" => {
             copyarray(thread, call_frame, native_method_handler, arguments, &class)?
@@ -405,6 +408,41 @@ fn inarray(thread: &Thread, arguments: &[Value], arguments_ref: Vec<Option<u64>>
     let index_constant_ref = thread.vm.add_in_constant_pool(Value::Number(Some(index as i32)));
     thread.stack.push(StackEntry::ConstantPoolReference(index_constant_ref));
     Ok(())
+}
+
+fn countinarray(thread: &Thread, arguments: &[Value], arguments_ref: &[Option<u64>]) -> Result<(), RuntimeError> {
+    let (first_is_string, first_values, first_index) = countinarray_values(thread, &arguments[0], arguments_ref[0]);
+    let (second_is_string, second_values, second_index) = countinarray_values(thread, &arguments[1], arguments_ref[1]);
+    let mut count = 0;
+    if !first_values.is_empty() && !second_values.is_empty() {
+        // A negative index becomes larger than any array size
+        if first_index >= first_values.len() || second_index >= second_values.len() {
+            return Err(thread.new_runtime_error("countinarray start index should be lower than array size".to_string()));
+        }
+        if first_is_string != second_is_string {
+            return Err(thread.new_runtime_error("countinarray arguments should be both strings or both numbers".to_string()));
+        }
+        for value in &first_values[first_index..] {
+            count += second_values[second_index..].iter().filter(|other| *other == value).count();
+        }
+    }
+    thread.push_constant_on_stack(Value::new_number(count as i32));
+    Ok(())
+}
+
+// Type, constant references and start index of an argument: a whole array, an array element (rest of the array from its index) or a single value
+fn countinarray_values(thread: &Thread, argument: &Value, argument_ref: Option<u64>) -> (bool, Vec<u64>, usize) {
+    let (owner_reference, reference, index) = match argument {
+        Value::Reference(Some((owner_reference, reference))) => (*owner_reference, *reference, 0),
+        Value::ArrayEntry(Some((owner_reference, reference, _, index))) => (*owner_reference, *reference, *index),
+        _ => return (argument.is_string(), vec![argument_ref.unwrap()], 0)
+    };
+    let array = thread.vm.array_from_heap_reference(owner_reference, reference).unwrap();
+    let is_string = array.value_type.match_value(&Value::new_empty_string());
+    // An array element without value reads as "" or 0
+    let default_reference = Vm::calculate_hash(&if is_string { Constant::String(String::new()) } else { Constant::Number(0) });
+    let values = array.values.read().unwrap().iter().map(|value| value.unwrap_or(default_reference)).collect();
+    (is_string, values, index)
 }
 
 fn deletearray(thread: &Thread, call_frame: &mut CallFrame, native_method_handler: &&dyn NativeMethodHandler, arguments: &[Value], class: &Class) -> Result<(), RuntimeError> {
