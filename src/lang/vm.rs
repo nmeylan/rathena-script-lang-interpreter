@@ -61,6 +61,15 @@ pub const NATIVE_FUNCTIONS: &[StaticNativeFunction] = &[
     StaticNativeFunction { name: "min", return_type: Some(ValueType::Number), min_arguments: 2, max_arguments: 2 },
     StaticNativeFunction { name: "max", return_type: Some(ValueType::Number), min_arguments: 2, max_arguments: 2 },
     StaticNativeFunction { name: "implode", return_type: Some(ValueType::String), min_arguments: 2, max_arguments: 2 },
+    StaticNativeFunction { name: "getstrlen", return_type: Some(ValueType::Number), min_arguments: 1, max_arguments: 1 },
+    StaticNativeFunction { name: "charat", return_type: Some(ValueType::String), min_arguments: 2, max_arguments: 2 },
+    StaticNativeFunction { name: "charisalpha", return_type: Some(ValueType::Number), min_arguments: 2, max_arguments: 2 },
+    StaticNativeFunction { name: "strtoupper", return_type: Some(ValueType::String), min_arguments: 1, max_arguments: 1 },
+    StaticNativeFunction { name: "strtolower", return_type: Some(ValueType::String), min_arguments: 1, max_arguments: 1 },
+    StaticNativeFunction { name: "substr", return_type: Some(ValueType::String), min_arguments: 3, max_arguments: 3 },
+    StaticNativeFunction { name: "insertchar", return_type: Some(ValueType::String), min_arguments: 3, max_arguments: 3 },
+    StaticNativeFunction { name: "delchar", return_type: Some(ValueType::String), min_arguments: 2, max_arguments: 2 },
+    StaticNativeFunction { name: "compare", return_type: Some(ValueType::Number), min_arguments: 2, max_arguments: 2 },
 ];
 
 impl NativeFunction {
