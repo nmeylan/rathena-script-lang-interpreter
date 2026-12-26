@@ -76,6 +76,7 @@ pub const NATIVE_FUNCTIONS: &[StaticNativeFunction] = &[
     StaticNativeFunction { name: "strpos", return_type: Some(ValueType::Number), min_arguments: 2, max_arguments: 3 },
     StaticNativeFunction { name: "replacestr", return_type: Some(ValueType::String), min_arguments: 3, max_arguments: 5 },
     StaticNativeFunction { name: "countstr", return_type: Some(ValueType::Number), min_arguments: 2, max_arguments: 3 },
+    StaticNativeFunction { name: "explode", return_type: None, min_arguments: 3, max_arguments: 3 },
 ];
 
 impl NativeFunction {

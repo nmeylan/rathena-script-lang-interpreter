@@ -169,6 +169,9 @@ pub(crate) fn handle_native_method(thread: &Thread, native: &Native, class: &Cla
             let matches = find_matches(thread, native, &arguments, &string, 2)?;
             thread.push_constant_on_stack(Value::new_number(matches.len() as i32));
         }
+        "explode" => {
+            explode(thread, native, class, instance, call_frame, native_method_handler, &arguments)?
+        }
         _ => {
             return Err(RuntimeError::new_string(thread.current_source_line.clone(), thread.stack_traces.clone(), format!("Native function {} is not handled yet!", native.name)));
         }
@@ -282,6 +285,40 @@ fn find_matches(thread: &Thread, native: &Native, arguments: &[Value], string: &
         (string.to_string(), search)
     };
     Ok(string.match_indices(&search).map(|(index, _)| index).collect())
+}
+
+fn explode(thread: &Thread, native: &Native, class: &Class, instance: &mut Option<Arc<Instance>>, call_frame: &mut CallFrame, native_method_handler: &&dyn NativeMethodHandler, arguments: &[Value]) -> Result<(), RuntimeError> {
+    // The compiler replaced the first argument by the variable name
+    let variable = Variable::from_string(&format!("{}[0]", arguments[0].string_value().unwrap()));
+    if !variable.value_ref.is_string_array() {
+        return Err(thread.new_runtime_error(format!("{} first argument should be a string array name", native.name)));
+    }
+    let string = string_argument(thread, native, arguments, 1)?;
+    let delimiter = string_argument(thread, native, arguments, 2)?;
+    let parts: Vec<&str> = match delimiter.chars().next() {
+        Some(delimiter) => string.split(delimiter).collect(),
+        None => vec![string.as_str()],
+    };
+    let owner_reference = match variable.scope {
+        Scope::Instance => instance.as_ref().ok_or_else(|| thread.new_runtime_error("Can't store instance variable in a static(non-instance) context".to_string()))?.hash_code(),
+        Scope::Npc => class.hash_code(),
+        Scope::Local => call_frame.hash_code(),
+        _ => Vm::calculate_hash(&variable),
+    };
+    let variable_reference = Vm::calculate_hash(&variable);
+    thread.variable_assign_reference(class, instance, call_frame, native_method_handler, variable, owner_reference)?;
+    // variable_assign_reference pushed the array reference, explode returns nothing
+    thread.stack.pop().map_err(|err| thread.new_runtime_from_temporary(err.clone(), err.message.as_str()))?;
+    let array = thread.vm.array_from_heap_reference(owner_reference, variable_reference).unwrap();
+    for (index, part) in parts.iter().enumerate() {
+        let part_reference = thread.vm.add_in_constant_pool(Value::new_string(part.to_string()));
+        array.assign::<Box<dyn Fn(Array)>>(index, Some(part_reference), None);
+    }
+    let maybe_callback = thread.array_update_callback(call_frame, native_method_handler, array.clone(), &class);
+    if let Some(callback) = maybe_callback {
+        callback(array.as_ref().clone());
+    }
+    Ok(())
 }
 
 fn getvariableofnpc(thread: &Thread, instance: &Option<Arc<Instance>>, call_frame: &mut CallFrame, arguments: Vec<Value>) -> Result<(), RuntimeError> {

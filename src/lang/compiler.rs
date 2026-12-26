@@ -505,6 +505,24 @@ impl Compiler {
                     self.visit_conditionalExpression(expr);
                 }
             }
+        } else if native.name == "explode" {
+            // Output variables are written, not read: they are declared here, and the native receives their name instead of their value.
+            for (i, expr) in argumentsList.as_ref().unwrap().conditionalExpression_all().iter().enumerate() {
+                if i == 0 {
+                    let variable_identifier = expr.get_text();
+                    let name = variable_identifier.trim_start_matches(['.', '@', '$', '#', '\'']);
+                    let name = name.strip_suffix('$').unwrap_or(name);
+                    if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                        self.register_error(CompilationErrorType::Generic, expr.as_ref(), format!("{} writes to \"{}\", expected a variable name without index.", native.name, variable_identifier));
+                        return;
+                    }
+                    self.current_chunk().add_dynamically_defined_variable(Vm::calculate_hash(&Variable::from_string(&variable_identifier)));
+                    let constant_reference = self.current_chunk().add_constant(Constant::String(variable_identifier));
+                    self.current_chunk().emit_op_code(LoadConstant(constant_reference), self.compilation_details_from_context(node));
+                } else {
+                    self.visit_conditionalExpression(expr);
+                }
+            }
         } else if argumentsList.is_some() {
             self.visit_argumentExpressionList(argumentsList.as_ref().unwrap());
         }
