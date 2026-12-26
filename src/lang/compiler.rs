@@ -720,8 +720,8 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
             self.current_chunk().emit_op_code(LoadConstant(one), self.compilation_details_from_context(ctx));
             self.current_chunk().emit_op_code(Add, self.compilation_details_from_context(ctx));
         } else {
-            self.load_variable(&variable, &ctx.variable().unwrap(), ctx);
             self.current_chunk().emit_op_code(LoadConstant(one), self.compilation_details_from_context(ctx));
+            self.load_variable(&variable, &ctx.variable().unwrap(), ctx);
             self.current_chunk().emit_op_code(NumericOperation(NumericOperation::Subtract), self.compilation_details_from_context(ctx));
         }
         self.store_variable(ctx, variable.clone(), false);
@@ -746,8 +746,8 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
         } else {
             self.load_variable(&variable, &ctx.variable().unwrap(), ctx);
             self.current_chunk().emit_op_code(LoadValue, self.compilation_details_from_context(ctx));
-            self.load_variable(&variable, &ctx.variable().unwrap(), ctx);
             self.current_chunk().emit_op_code(LoadConstant(one), self.compilation_details_from_context(ctx));
+            self.load_variable(&variable, &ctx.variable().unwrap(), ctx);
             self.current_chunk().emit_op_code(NumericOperation(NumericOperation::Subtract), self.compilation_details_from_context(ctx));
             self.store_variable(ctx, variable, false);
         }

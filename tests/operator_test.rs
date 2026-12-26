@@ -262,3 +262,38 @@ fn compound_assignment_on_a_string_variable_is_an_error() {
     assert_eq!(1, errors.len());
     assert!(errors[0].message().starts_with("Operator \"*=\" is not allowed for String\n"));
 }
+
+#[test]
+fn decrement_subtracts_one_from_the_variable() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    .@a = 5;
+    $b = 5;
+    'c = 5;
+    .@d = 5;
+    .@returned_a = .@a--;
+    $b--;
+    'c--;
+    .@returned_d = --.@d;
+    vm_dump_var("a", .@a);
+    vm_dump_var("b", $b);
+    vm_dump_var("c", 'c);
+    vm_dump_var("d", .@d);
+    vm_dump_var("returned_a", .@returned_a);
+    vm_dump_var("returned_d", .@returned_d);
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(4, events.lock().unwrap().get("a").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(4, events.lock().unwrap().get("b").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(4, events.lock().unwrap().get("c").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(4, events.lock().unwrap().get("d").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(5, events.lock().unwrap().get("returned_a").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(4, events.lock().unwrap().get("returned_d").unwrap().value.number_value().unwrap().clone());
+}
