@@ -194,3 +194,100 @@ fn string_natives_with_wrong_type() {
     assert_eq!("getstrlen first argument should be a string. Value is a reference not a string.", array_as_string_error.message);
     assert_eq!("charat second argument should be a number. Value is string not a number.", string_as_number_error.message);
 }
+
+#[test]
+fn number_parsing_natives() {
+    // Given
+    let script = r#"
+    .@quest$ = "quest_7";
+    vm_dump_var("atoi", atoi("  -12abc"));
+    vm_dump_var("atoi_plus", atoi("+5"));
+    vm_dump_var("atoi_no_number", atoi("abc"));
+    vm_dump_var("atoi_overflow", atoi("2147483648"));
+    vm_dump_var("atoi_nested", atoi(charat(.@quest$, 6)));
+    vm_dump_var("strtol_base_16", strtol("11", 16));
+    vm_dump_var("strtol_hexadecimal_prefix", strtol("0x11", 0));
+    vm_dump_var("strtol_octal_prefix", strtol("011", 0));
+    vm_dump_var("strtol_overflow", strtol("4294967297", 10));
+    vm_dump_var("strtol_base_37", strtol("1", 37));
+    vm_dump_var("strtol_base_1", strtol("1", 1));
+    vm_dump_var("strtol_base_negative", strtol("1", -1));
+    "#;
+    // When
+    let values = run_script(script).unwrap();
+    // Then
+    assert_eq!(Value::new_number(-12), values["atoi"]);
+    assert_eq!(Value::new_number(5), values["atoi_plus"]);
+    assert_eq!(Value::new_number(0), values["atoi_no_number"]);
+    assert_eq!(Value::new_number(-2147483648), values["atoi_overflow"]);
+    assert_eq!(Value::new_number(7), values["atoi_nested"]);
+    assert_eq!(Value::new_number(17), values["strtol_base_16"]);
+    assert_eq!(Value::new_number(17), values["strtol_hexadecimal_prefix"]);
+    assert_eq!(Value::new_number(9), values["strtol_octal_prefix"]);
+    assert_eq!(Value::new_number(2147483647), values["strtol_overflow"]);
+    assert_eq!(Value::new_number(0), values["strtol_base_37"]);
+    assert_eq!(Value::new_number(0), values["strtol_base_1"]);
+    assert_eq!(Value::new_number(0), values["strtol_base_negative"]);
+}
+
+#[test]
+fn string_search_natives() {
+    // Given
+    let script = r#"
+    vm_dump_var("strpos", strpos("foobarfoo", "foo"));
+    vm_dump_var("strpos_offset", strpos("foobarfoo", "foo", 1));
+    vm_dump_var("strpos_accent", strpos("éàfoo", "foo", 1));
+    vm_dump_var("strpos_not_found", strpos("foobarfoo", "baz"));
+    vm_dump_var("strpos_case", strpos("foobarfoo", "FOO"));
+    vm_dump_var("strpos_negative_offset", strpos("foobarfoo", "foo", -1));
+    vm_dump_var("strpos_empty", strpos("foobarfoo", ""));
+    vm_dump_var("replacestr", replacestr("ep18_17", "ep18_", ""));
+    vm_dump_var("replacestr_case", replacestr("Donkey", "don", "mon"));
+    vm_dump_var("replacestr_ignore_case", replacestr("Donkey", "don", "mon", 0));
+    vm_dump_var("replacestr_count", replacestr("test test test", "test", "yay", 0, 2));
+    vm_dump_var("replacestr_negative_count", replacestr("test test test", "test", "yay", 0, -1));
+    vm_dump_var("countstr", countstr("aaaa", "aa"));
+    vm_dump_var("countstr_case", countstr("Aaaa", "aa"));
+    vm_dump_var("countstr_ignore_case", countstr("Aaaa", "aa", 0));
+    "#;
+    // When
+    let values = run_script(script).unwrap();
+    // Then
+    assert_eq!(Value::new_number(0), values["strpos"]);
+    assert_eq!(Value::new_number(6), values["strpos_offset"]);
+    assert_eq!(Value::new_number(2), values["strpos_accent"]);
+    assert_eq!(Value::new_number(-1), values["strpos_not_found"]);
+    assert_eq!(Value::new_number(-1), values["strpos_case"]);
+    assert_eq!(Value::new_number(-1), values["strpos_negative_offset"]);
+    assert_eq!(Value::new_number(-1), values["strpos_empty"]);
+    assert_eq!(Value::new_string("17".to_string()), values["replacestr"]);
+    assert_eq!(Value::new_string("Donkey".to_string()), values["replacestr_case"]);
+    assert_eq!(Value::new_string("monkey".to_string()), values["replacestr_ignore_case"]);
+    assert_eq!(Value::new_string("yay yay test".to_string()), values["replacestr_count"]);
+    assert_eq!(Value::new_string("yay yay yay".to_string()), values["replacestr_negative_count"]);
+    assert_eq!(Value::new_number(2), values["countstr"]);
+    assert_eq!(Value::new_number(1), values["countstr_case"]);
+    assert_eq!(Value::new_number(2), values["countstr_ignore_case"]);
+}
+
+#[test]
+fn string_search_natives_with_empty_search_or_zero_count() {
+    // Given
+    let replacestr_empty_search = r#"
+    vm_dump_var("text", replacestr("test", "", "yay"));
+    "#;
+    let countstr_empty_search = r#"
+    vm_dump_var("count", countstr("test", ""));
+    "#;
+    let replacestr_zero_count = r#"
+    vm_dump_var("text", replacestr("test", "test", "yay", 1, 0));
+    "#;
+    // When
+    let replacestr_empty_search_error = run_script(replacestr_empty_search).err().unwrap();
+    let countstr_empty_search_error = run_script(countstr_empty_search).err().unwrap();
+    let replacestr_zero_count_error = run_script(replacestr_zero_count).err().unwrap();
+    // Then
+    assert_eq!("replacestr second argument should not be empty", replacestr_empty_search_error.message);
+    assert_eq!("countstr second argument should not be empty", countstr_empty_search_error.message);
+    assert_eq!("replacestr fifth argument should not be 0", replacestr_zero_count_error.message);
+}

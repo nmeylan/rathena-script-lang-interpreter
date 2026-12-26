@@ -143,6 +143,29 @@ pub(crate) fn handle_native_method(thread: &Thread, native: &Native, class: &Cla
             let search = string_argument(thread, native, &arguments, 1)?.to_ascii_lowercase();
             thread.push_constant_on_stack(Value::new_number(string.contains(&search) as i32));
         }
+        "atoi" => {
+            let string = string_argument(thread, native, &arguments, 0)?;
+            let value = parse_integer(&string, 10).map_or(0, |(value, _)| value);
+            // Like the (int) cast of C: "4294967297" gives 1
+            thread.push_constant_on_stack(Value::new_number(value as i32));
+        }
+        "strtol" => {
+            let string = string_argument(thread, native, &arguments, 0)?;
+            let base = number_argument(thread, native, &arguments, 1)?;
+            let value = parse_integer(&string, base).map_or(0, |(value, _)| value);
+            thread.push_constant_on_stack(Value::new_number(value.clamp(i32::MIN as i64, i32::MAX as i64) as i32));
+        }
+        "strpos" => {
+            strpos(thread, native, &arguments)?
+        }
+        "replacestr" => {
+            replacestr(thread, native, &arguments)?
+        }
+        "countstr" => {
+            let string = string_argument(thread, native, &arguments, 0)?;
+            let matches = find_matches(thread, native, &arguments, &string, 2)?;
+            thread.push_constant_on_stack(Value::new_number(matches.len() as i32));
+        }
         _ => {
             return Err(RuntimeError::new_string(thread.current_source_line.clone(), thread.stack_traces.clone(), format!("Native function {} is not handled yet!", native.name)));
         }
@@ -174,6 +197,88 @@ fn value_or_default(thread: &Thread, argument: &Value) -> Value {
         return if array.value_type.match_value(&Value::new_empty_string()) { Value::new_string(String::new()) } else { Value::new_number(0) };
     }
     argument.clone()
+}
+
+// Same rules as C strtol. Returns the value, limited to i64, and the number of bytes read. None when there is no number or when base is invalid
+fn parse_integer(string: &str, base: i32) -> Option<(i64, usize)> {
+    let bytes = string.as_bytes();
+    let mut index = bytes.iter().take_while(|byte| matches!(byte, b' ' | b'\t'..=b'\r')).count();
+    let is_negative = bytes.get(index) == Some(&b'-');
+    if matches!(bytes.get(index), Some(b'+' | b'-')) {
+        index += 1;
+    }
+    let has_hexadecimal_prefix = matches!(bytes.get(index..index + 3), Some([b'0', b'x' | b'X', digit]) if digit.is_ascii_hexdigit());
+    let base = match base {
+        0 | 16 if has_hexadecimal_prefix => {
+            index += 2;
+            16
+        }
+        0 if bytes.get(index) == Some(&b'0') => 8,
+        0 => 10,
+        2..=36 => base as u32,
+        _ => return None
+    };
+    let digits_start = index;
+    let mut value: i64 = 0;
+    while let Some(digit) = bytes.get(index).and_then(|byte| (*byte as char).to_digit(base)) {
+        value = value.saturating_mul(base as i64);
+        value = if is_negative { value.saturating_sub(digit as i64) } else { value.saturating_add(digit as i64) };
+        index += 1;
+    }
+    if index == digits_start {
+        return None;
+    }
+    Some((value, index))
+}
+
+fn strpos(thread: &Thread, native: &Native, arguments: &[Value]) -> Result<(), RuntimeError> {
+    let string = string_argument(thread, native, arguments, 0)?;
+    let search = string_argument(thread, native, arguments, 1)?;
+    let offset = if arguments.len() > 2 { number_argument(thread, native, arguments, 2)? } else { 0 };
+    // Positions count characters. A negative offset becomes larger than any string length
+    let position = string.char_indices().nth(offset as usize)
+        .filter(|_| !search.is_empty())
+        .and_then(|(start, _)| string[start..].find(&search).map(|index| string[..start + index].chars().count() as i32));
+    thread.push_constant_on_stack(Value::new_number(position.unwrap_or(-1)));
+    Ok(())
+}
+
+fn replacestr(thread: &Thread, native: &Native, arguments: &[Value]) -> Result<(), RuntimeError> {
+    let string = string_argument(thread, native, arguments, 0)?;
+    let search_len = string_argument(thread, native, arguments, 1)?.len();
+    let replacement = string_argument(thread, native, arguments, 2)?;
+    let count = if arguments.len() > 4 { number_argument(thread, native, arguments, 4)? } else { -1 };
+    if count == 0 {
+        return Err(thread.new_runtime_error(format!("{} fifth argument should not be 0", native.name)));
+    }
+    let matches = find_matches(thread, native, arguments, &string, 3)?;
+    let mut res = String::new();
+    let mut index = 0;
+    // A negative count becomes larger than any number of matches
+    for match_index in matches.into_iter().take(count as usize) {
+        res.push_str(&string[index..match_index]);
+        res.push_str(&replacement);
+        index = match_index + search_len;
+    }
+    res.push_str(&string[index..]);
+    thread.push_constant_on_stack(Value::new_string(res));
+    Ok(())
+}
+
+// Byte index of each match of the second argument in string. The optional argument at use_case_index is 0 to ignore the letter case
+fn find_matches(thread: &Thread, native: &Native, arguments: &[Value], string: &str, use_case_index: usize) -> Result<Vec<usize>, RuntimeError> {
+    let search = string_argument(thread, native, arguments, 1)?;
+    if search.is_empty() {
+        return Err(thread.new_runtime_error(format!("{} second argument should not be empty", native.name)));
+    }
+    let ignore_case = arguments.len() > use_case_index && number_argument(thread, native, arguments, use_case_index)? == 0;
+    let (string, search) = if ignore_case {
+        // to_ascii_lowercase keeps the byte length, so the indexes are valid in the original string
+        (string.to_ascii_lowercase(), search.to_ascii_lowercase())
+    } else {
+        (string.to_string(), search)
+    };
+    Ok(string.match_indices(&search).map(|(index, _)| index).collect())
 }
 
 fn getvariableofnpc(thread: &Thread, instance: &Option<Arc<Instance>>, call_frame: &mut CallFrame, arguments: Vec<Value>) -> Result<(), RuntimeError> {

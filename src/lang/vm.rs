@@ -70,6 +70,11 @@ pub const NATIVE_FUNCTIONS: &[StaticNativeFunction] = &[
     StaticNativeFunction { name: "insertchar", return_type: Some(ValueType::String), min_arguments: 3, max_arguments: 3 },
     StaticNativeFunction { name: "delchar", return_type: Some(ValueType::String), min_arguments: 2, max_arguments: 2 },
     StaticNativeFunction { name: "compare", return_type: Some(ValueType::Number), min_arguments: 2, max_arguments: 2 },
+    StaticNativeFunction { name: "atoi", return_type: Some(ValueType::Number), min_arguments: 1, max_arguments: 1 },
+    StaticNativeFunction { name: "strtol", return_type: Some(ValueType::Number), min_arguments: 2, max_arguments: 2 },
+    StaticNativeFunction { name: "strpos", return_type: Some(ValueType::Number), min_arguments: 2, max_arguments: 3 },
+    StaticNativeFunction { name: "replacestr", return_type: Some(ValueType::String), min_arguments: 3, max_arguments: 5 },
+    StaticNativeFunction { name: "countstr", return_type: Some(ValueType::Number), min_arguments: 2, max_arguments: 3 },
 ];
 
 impl NativeFunction {
