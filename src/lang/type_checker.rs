@@ -140,10 +140,12 @@ impl TypeChecker {
     }
 
     pub fn current_sub_expression_type(&mut self) -> Option<ValueType> {
-        if self.current_sub_expression_types[self.current_expression_index].is_empty() {
-            return None;
-        }
-        let vec = self.current_sub_expression_types[self.current_expression_index].iter().filter(|(t, _)| t.is_some()).map(|(t, _)| t.clone().unwrap()).collect::<Vec<ValueType>>();
+        self.current_sub_expression_type_from(0)
+    }
+
+    // Type of the operands visited since current_type_len() returned `start`
+    pub fn current_sub_expression_type_from(&mut self, start: usize) -> Option<ValueType> {
+        let vec = self.current_sub_expression_types[self.current_expression_index][start..].iter().filter(|(t, _)| t.is_some()).map(|(t, _)| t.clone().unwrap()).collect::<Vec<ValueType>>();
         Self::calculate_type(&vec)
     }
 

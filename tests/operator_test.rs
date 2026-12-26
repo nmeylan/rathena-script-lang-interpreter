@@ -87,3 +87,69 @@ fn bitwise_not() {
     assert_eq!(32, events.lock().unwrap().get("d").unwrap().value.number_value().unwrap().clone());
     assert_eq!(0, events.lock().unwrap().get("e").unwrap().value.number_value().unwrap().clone());
 }
+
+#[test]
+fn operators_of_equal_precedence_are_grouped_from_the_left() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    vm_dump_var("a", 10 - 3 - 2);
+    vm_dump_var("b", 10 - 3 + 2);
+    vm_dump_var("c", 100 / 10 / 5);
+    vm_dump_var("d", 100 / 10 * 5);
+    vm_dump_var("e", 2 * 7 % 4);
+    vm_dump_var("f", 256 >> 2 << 1);
+    vm_dump_var("g", 20 - 2 * 3 - 4 / 2 - 1);
+    vm_dump_var("h", 10 - (3 - 2));
+    vm_dump_var("i", 10 - 3 - 2 == 5 ? 100 / 10 / 5 : 0);
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(5, events.lock().unwrap().get("a").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(9, events.lock().unwrap().get("b").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(2, events.lock().unwrap().get("c").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(50, events.lock().unwrap().get("d").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(2, events.lock().unwrap().get("e").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(128, events.lock().unwrap().get("f").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(11, events.lock().unwrap().get("g").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(9, events.lock().unwrap().get("h").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(2, events.lock().unwrap().get("i").unwrap().value.number_value().unwrap().clone());
+}
+
+#[test]
+fn string_concatenation_is_grouped_from_the_left() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    vm_dump_var("a", 10 - 3 + "x");
+    vm_dump_var("b", "x" + 1 + 2);
+    vm_dump_var("c", "a" + 5 * 3 + "x");
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!("7x", events.lock().unwrap().get("a").unwrap().value.string_value().unwrap().clone());
+    assert_eq!("x12", events.lock().unwrap().get("b").unwrap().value.string_value().unwrap().clone());
+    assert_eq!("a15x", events.lock().unwrap().get("c").unwrap().value.string_value().unwrap().clone());
+}
+
+#[test]
+fn subtraction_from_string_concatenation_is_an_error() {
+    // Given
+    let script = r#".@a$ = "x" + 5 - 3;"#;
+    // When
+    let result = compile_script(script, compiler::DebugFlag::None.value());
+    // Then
+    let errors = result.err().unwrap();
+    assert_eq!(1, errors.len());
+    assert!(errors[0].message().starts_with("Subtraction operator \"-\" is not allowed for String\n"));
+}

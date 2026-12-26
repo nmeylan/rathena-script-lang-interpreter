@@ -841,30 +841,33 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
     }
 
     fn visit_multiplicativeExpression(&mut self, ctx: &MultiplicativeExpressionContext<'input>) {
-        self.visit_unaryExpression(&ctx.unaryExpression(ctx.unaryExpression_all().len() - 1).unwrap());
-
-        for (i, _) in ctx.unaryExpression_all().iter().enumerate().rev() {
-            if i == ctx.unaryExpression_all().len() - 1 {
-                continue;
-            }
+        let operand_count = ctx.unaryExpression_all().len();
+        // Operands are visited from last to first, so the first operand ends on top of the stack.
+        let mut type_starts = vec![0; operand_count];
+        for i in (0..operand_count).rev() {
+            type_starts[i] = self.type_checker.current_type_len();
             self.visit_unaryExpression(&ctx.unaryExpression(i).unwrap());
-            let operator = ctx.multiplicativeOperator(i).unwrap();
+        }
+        // Operators are grouped from the left: operator i - 1 applies to the result of operands 0..i and to operand i.
+        for i in 1..operand_count {
+            let operator = ctx.multiplicativeOperator(i - 1).unwrap();
+            let is_string = self.type_checker.current_sub_expression_type_from(type_starts[i]).is_some_and(|t| t.is_string());
 
             if operator.Star().is_some() {
-                if self.type_checker.current_sub_expression_type().is_some() && self.type_checker.current_sub_expression_type().unwrap().is_string() {
+                if is_string {
                     self.type_checker.debug_type_checking(ctx, "visit_multiplicativeExpression");
                     self.register_error(Type, ctx, "Multiply operator \"*\" is not allowed for String".to_string());
                 }
                 self.current_chunk().emit_op_code(NumericOperation(NumericOperation::Multiply), self.compilation_details_from_context(operator.as_ref()));
             } else if operator.Slash().is_some() {
                 self.type_checker.debug_type_checking(ctx, "visit_multiplicativeExpression");
-                if self.type_checker.current_sub_expression_type().is_some() && self.type_checker.current_sub_expression_type().unwrap().is_string() {
+                if is_string {
                     self.register_error(Type, ctx, "Divide operator \"/\" is not allowed for String".to_string());
                 }
                 self.current_chunk().emit_op_code(NumericOperation(NumericOperation::Divide), self.compilation_details_from_context(operator.as_ref()));
             } else if operator.Percent().is_some() {
                 self.type_checker.debug_type_checking(ctx, "visit_multiplicativeExpression");
-                if self.type_checker.current_sub_expression_type().is_some() && self.type_checker.current_sub_expression_type().unwrap().is_string() {
+                if is_string {
                     self.register_error(Type, ctx, "Modulo operator \"%\" is not allowed for String".to_string());
                 }
                 self.current_chunk().emit_op_code(NumericOperation(NumericOperation::Modulo), self.compilation_details_from_context(operator.as_ref()));
@@ -873,23 +876,26 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
     }
 
     fn visit_shiftExpression(&mut self, ctx: &ShiftExpressionContext<'input>) {
-        self.visit_additiveExpression(&ctx.additiveExpression(ctx.additiveExpression_all().len() - 1).unwrap());
-
-        for (i, _) in ctx.additiveExpression_all().iter().enumerate().rev() {
-            if i == ctx.additiveExpression_all().len() - 1 {
-                continue;
-            }
+        let operand_count = ctx.additiveExpression_all().len();
+        // Operands are visited from last to first, so the first operand ends on top of the stack.
+        let mut type_starts = vec![0; operand_count];
+        for i in (0..operand_count).rev() {
+            type_starts[i] = self.type_checker.current_type_len();
             self.visit_additiveExpression(&ctx.additiveExpression(i).unwrap());
-            let operator = ctx.shiftOperator(i).unwrap();
+        }
+        // Operators are grouped from the left: operator i - 1 applies to the result of operands 0..i and to operand i.
+        for i in 1..operand_count {
+            let operator = ctx.shiftOperator(i - 1).unwrap();
+            let is_string = self.type_checker.current_sub_expression_type_from(type_starts[i]).is_some_and(|t| t.is_string());
 
             if operator.DoubleLeftCaret().is_some() {
-                if self.type_checker.current_sub_expression_type().is_some() && self.type_checker.current_sub_expression_type().unwrap().is_string() {
+                if is_string {
                     self.type_checker.debug_type_checking(ctx, "visit_shiftExpression");
                     self.register_error(Type, ctx, "Shift operator \"<<\" is not allowed for String".to_string());
                 }
                 self.current_chunk().emit_op_code(NumericOperation(NumericOperation::LeftShift), self.compilation_details_from_context(operator.as_ref()));
             } else if operator.DoubleRightCaret().is_some() {
-                if self.type_checker.current_sub_expression_type().is_some() && self.type_checker.current_sub_expression_type().unwrap().is_string() {
+                if is_string {
                     self.type_checker.debug_type_checking(ctx, "visit_shiftExpression");
                     self.register_error(Type, ctx, "Shift operator \">>\" is not allowed for String".to_string());
                 }
@@ -899,18 +905,21 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
     }
 
     fn visit_additiveExpression(&mut self, ctx: &AdditiveExpressionContext<'input>) {
-        // self.visit_children(ctx);
-        self.visit_multiplicativeExpression(&ctx.multiplicativeExpression(ctx.multiplicativeExpression_all().len() - 1).unwrap());
-        for (i, _) in ctx.multiplicativeExpression_all().iter().enumerate().rev() {
-            if i == ctx.multiplicativeExpression_all().len() - 1 {
-                continue;
-            }
+        let operand_count = ctx.multiplicativeExpression_all().len();
+        // Operands are visited from last to first, so the first operand ends on top of the stack.
+        let mut type_starts = vec![0; operand_count];
+        for i in (0..operand_count).rev() {
+            type_starts[i] = self.type_checker.current_type_len();
             self.visit_multiplicativeExpression(&ctx.multiplicativeExpression(i).unwrap());
-            let operator = ctx.additiveOperator(i).unwrap();
+        }
+        // Operators are grouped from the left: operator i - 1 applies to the result of operands 0..i and to operand i.
+        for i in 1..operand_count {
+            let operator = ctx.additiveOperator(i - 1).unwrap();
+            let is_string = self.type_checker.current_sub_expression_type_from(type_starts[i]).is_some_and(|t| t.is_string());
             if operator.Plus().is_some() {
                 self.current_chunk().emit_op_code(Add, self.compilation_details_from_context(operator.as_ref()));
             } else if operator.Minus().is_some() {
-                if self.type_checker.current_sub_expression_type().is_some() && self.type_checker.current_sub_expression_type().unwrap().is_string() {
+                if is_string {
                     self.type_checker.debug_type_checking(ctx, "visit_additiveExpression");
                     self.register_error(Type, ctx, "Subtraction operator \"-\" is not allowed for String".to_string());
                 }
