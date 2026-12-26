@@ -153,3 +153,35 @@ fn subtraction_from_string_concatenation_is_an_error() {
     assert_eq!(1, errors.len());
     assert!(errors[0].message().starts_with("Subtraction operator \"-\" is not allowed for String\n"));
 }
+
+#[test]
+fn bit_xor() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    vm_dump_var("a", 5 ^ 3);
+    vm_dump_var("b", 6 ^ 3 ^ 1);
+    vm_dump_var("c", 1 | 6 ^ 3 & 2);
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(6, events.lock().unwrap().get("a").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(4, events.lock().unwrap().get("b").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(5, events.lock().unwrap().get("c").unwrap().value.number_value().unwrap().clone());
+}
+
+#[test]
+fn bit_xor_with_string_is_an_error() {
+    // Given
+    let script = r#".@a = 1 ^ "x";"#;
+    // When
+    let result = compile_script(script, compiler::DebugFlag::None.value());
+    // Then
+    let errors = result.err().unwrap();
+    assert!(errors[0].message().starts_with("Xor operator \"^\" is not allowed for String\n"));
+}

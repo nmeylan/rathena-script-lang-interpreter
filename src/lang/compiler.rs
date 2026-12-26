@@ -1395,6 +1395,22 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
         }
     }
 
+    fn visit_exclusiveOrExpression(&mut self, ctx: &ExclusiveOrExpressionContext<'input>) {
+        self.visit_andExpression(&ctx.andExpression(ctx.andExpression_all().len() - 1).unwrap());
+
+        for (i, _) in ctx.andExpression_all().iter().enumerate().rev() {
+            if i == ctx.andExpression_all().len() - 1 {
+                continue;
+            }
+            self.visit_andExpression(&ctx.andExpression(i).unwrap());
+            if self.type_checker.current_sub_expression_type().is_some() && self.type_checker.current_sub_expression_type().unwrap().is_string() {
+                self.type_checker.debug_type_checking(ctx, "visit_exclusiveOrExpression");
+                self.register_error(Type, ctx, "Xor operator \"^\" is not allowed for String".to_string());
+            }
+            self.current_chunk().emit_op_code(OpCode::BitXor, self.compilation_details_from_context(ctx.andExpression(i).unwrap().as_ref()));
+        }
+    }
+
     fn visit_inclusiveOrExpression(&mut self, ctx: &InclusiveOrExpressionContext<'input>) {
         self.visit_exclusiveOrExpression(&ctx.exclusiveOrExpression(ctx.exclusiveOrExpression_all().len() - 1).unwrap());
 

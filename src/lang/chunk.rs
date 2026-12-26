@@ -428,6 +428,7 @@ pub enum OpCode {
     LogicalOr,
     BitAnd,
     BitOr,
+    BitXor,
     BitNot,
     Relational(Relational),
     Add,
