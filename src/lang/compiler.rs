@@ -1085,7 +1085,7 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
                                 if variable.value_ref.is_string() || variable.value_ref.is_string_array() {
                                     self.register_error(Type, assignment_operator.as_ref(), format!("Operator \"{}\" is not allowed for String", assignment_operator.get_text()));
                                 }
-                                self.load_variable(&variable, &left.variable().unwrap(), ctx);
+                                self.load_variable(&variable, &left.variable().unwrap(), assignment_operator.as_ref());
                             }
                             self.current_chunk().emit_op_code(op_code, self.compilation_details_from_context(assignment_operator.as_ref()));
                         }
