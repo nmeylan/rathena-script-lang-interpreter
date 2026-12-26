@@ -185,3 +185,21 @@ fn bit_xor_with_string_is_an_error() {
     let errors = result.err().unwrap();
     assert!(errors[0].message().starts_with("Xor operator \"^\" is not allowed for String\n"));
 }
+
+#[test]
+fn division_by_zero_is_a_runtime_error() {
+    for operator in ["/", "%"] {
+        // Given
+        let script = compile_script(&format!(r#"
+    .@zero = 0;
+    .@a = 10 {} .@zero;
+    "#, operator), compiler::DebugFlag::None.value()).unwrap();
+        let vm = crate::common::setup_vm(DebugFlag::None.value());
+        // When
+        let vm_hook = VmHook::new( Box::new(|_| {}));
+        Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+        let runtime_error = Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).err().unwrap();
+        // Then
+        assert_eq!(format!("Division by zero\n_MainScript 4:13.\nl4\t    .@a = 10 {} .@zero;\n\t             ^\n\n", operator), runtime_error.message());
+    }
+}
