@@ -75,6 +75,30 @@ setarray getelementofarray(.@a$, 0), "bye"; // getelementofarray() returns a ref
 
 ## Global variable array
 - `getglobalarrayref`: put reference of a global variable array on the stack
+- `implode($array$, "|")` on a global array without index asks the host for a scalar (`getglobalvariable`), not for the array
+
+## Array that was never filled
+An array whose filling code never ran does not exist in the VM: with `if (0) { setarray .@a[0], 1; }`
+- `inarray(.@a, 1)` returns -1 and `countinarray(.@a, 1)` returns 0
+- `copyarray` and `deletearray` return a runtime error
+- `getarraysize(.@a)`, `getelementofarray(.@a, 0)` and `implode(.@a$, "|")` panic
+
+## Variables that differ only by `$`
+`.@a` and `.@a$` are two variables. When only one of them is declared above the read in the script text, reading the other name gives its value, even in a later pass of a loop:
+```
+.@a$ = "x";
+for (.@i = 0; .@i < 2; .@i++) {
+    mes .@a; // always "x": .@a is declared below
+    .@a = 5;
+}
+```
+Workaround: assign both variables before the first read.
+
+## Double minus
+`- -.@a` without parentheses is a runtime error. Workaround: `-(-.@a)`.
+
+## Error in `OnInit`
+A runtime error in an `OnInit` label panics in `Vm::bootstrap`.
 
 # Architecture
 ## Language specificity
