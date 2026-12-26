@@ -203,3 +203,62 @@ fn division_by_zero_is_a_runtime_error() {
         assert_eq!(format!("Division by zero\n_MainScript 4:13.\nl4\t    .@a = 10 {} .@zero;\n\t             ^\n\n", operator), runtime_error.message());
     }
 }
+
+#[test]
+fn compound_assignments_use_the_current_value() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    .@a = 7;
+    .b = 7;
+    'c = 7;
+    $d = 7;
+    setarray .@e[0], 5, 7;
+    setarray @f[0], 5, 7;
+    .@g = 7;
+    .@h = 7;
+    .@a *= 3;
+    .b /= 2;
+    'c %= 4;
+    $d <<= 2;
+    .@e[1] >>= 1;
+    @f[1] &= 12;
+    .@g ^= 12;
+    .@h |= 8;
+    vm_dump_var("a", .@a);
+    vm_dump_var("b", .b);
+    vm_dump_var("c", 'c);
+    vm_dump_var("d", $d);
+    vm_dump_var("e", .@e[1]);
+    vm_dump_var("f", @f[1]);
+    vm_dump_var("g", .@g);
+    vm_dump_var("h", .@h);
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(21, events.lock().unwrap().get("a").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(3, events.lock().unwrap().get("b").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(3, events.lock().unwrap().get("c").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(28, events.lock().unwrap().get("d").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(3, events.lock().unwrap().get("e").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(4, events.lock().unwrap().get("f").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(11, events.lock().unwrap().get("g").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(15, events.lock().unwrap().get("h").unwrap().value.number_value().unwrap().clone());
+}
+
+#[test]
+fn compound_assignment_on_a_string_variable_is_an_error() {
+    // Given
+    let script = r#".@a$ = "a"; .@a$ *= "x";"#;
+    // When
+    let result = compile_script(script, compiler::DebugFlag::None.value());
+    // Then
+    let errors = result.err().unwrap();
+    assert_eq!(1, errors.len());
+    assert!(errors[0].message().starts_with("Operator \"*=\" is not allowed for String\n"));
+}
