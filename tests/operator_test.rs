@@ -322,3 +322,34 @@ fn logical_operators_accept_every_number_other_than_zero_as_true() {
     assert_eq!(0, events.lock().unwrap().get("d").unwrap().value.number_value().unwrap().clone());
     assert_eq!(0, events.lock().unwrap().get("e").unwrap().value.number_value().unwrap().clone());
 }
+
+#[test]
+fn unary_minus_negates_its_operand() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    function dump_arguments {
+        vm_dump_var("e", getarg(0));
+        vm_dump_var("f", getarg(1));
+    }
+    .@b = 5;
+    vm_dump_var("a", -.@b);
+    vm_dump_var("b", 10 + -.@b * 2);
+    vm_dump_var("c", -(.@b - 2) - 1);
+    vm_dump_var("d", -pow(.@b, 2));
+    dump_arguments -.@b, -.@b;
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(-5, events.lock().unwrap().get("a").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(0, events.lock().unwrap().get("b").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(-4, events.lock().unwrap().get("c").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(-25, events.lock().unwrap().get("d").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(-5, events.lock().unwrap().get("e").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(-5, events.lock().unwrap().get("f").unwrap().value.number_value().unwrap().clone());
+}
