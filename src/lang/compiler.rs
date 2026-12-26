@@ -417,9 +417,11 @@ impl Compiler {
     }
 
     fn load_variable<'input>(&mut self, variable: &Variable, variable_ctx: &VariableContext, node: &(dyn RathenaScriptLangParserContext<'input> + 'input)) {
+        // Written by a native through its name: read it by its exact name. The lookups below ignore the type, they can return ".@a" for ".@a$"
+        let is_written_output = self.current_chunk().dynamically_defined_variable_contains(Vm::calculate_hash(variable));
         match variable.scope {
             Scope::Npc => {
-                if let Ok(reference) = self.current_class().load_variable(variable, Scope::Npc) {
+                if !is_written_output && let Ok(reference) = self.current_class().load_variable(variable, Scope::Npc) {
                     self.current_chunk().emit_op_code(LoadStatic(reference), self.compilation_details_from_context(node));
                 } else {
                     // TODO fix
@@ -428,7 +430,7 @@ impl Compiler {
                 }
             }
             Scope::Instance => {
-                if let Ok(reference) = self.current_class().load_variable(variable, Scope::Instance) {
+                if !is_written_output && let Ok(reference) = self.current_class().load_variable(variable, Scope::Instance) {
                     self.current_chunk().emit_op_code(LoadInstance(reference), self.compilation_details_from_context(node));
                 } else {
                     // TODO fix
@@ -437,14 +439,14 @@ impl Compiler {
                 }
             }
             Scope::Local => {
-                if let Ok(reference) = self.current_chunk().load_local(variable) {
+                if !is_written_output && let Ok(reference) = self.current_chunk().load_local(variable) {
                     self.current_chunk().emit_op_code(LoadLocal(reference), self.compilation_details_from_context(node));
                 } else {
                     let variable_ref = Vm::calculate_hash(variable);
                     self.current_chunk().add_undefined_variable(variable_ref);
                     // When using setd for local scope we have no way to know if variable is defined or not without evaluating the setd expression, which is done at runtime.
                     // So we disable variable existence check in this case
-                    if self.current_chunk().local_setd_len() > 0 || self.current_chunk().dynamically_defined_variable_contains(variable_ref) {
+                    if self.current_chunk().local_setd_len() > 0 || is_written_output {
                         self.current_chunk().emit_op_code(LoadLocal(variable_ref), self.compilation_details_from_context(node));
                     } else {
                         self.register_error(CompilationErrorType::UndefinedVariable, node, format!("Variable \"{}\" is undefined.", variable.to_script_identifier()));
@@ -499,6 +501,25 @@ impl Compiler {
                     let variable_identifier = argumentsList.as_ref().unwrap().conditionalExpression_all().get(0).unwrap().get_text();
                     let constant_reference = self.current_chunk().add_constant(Constant::String(variable_identifier));
                     self.current_chunk().emit_op_code(OpCode::LoadConstant(constant_reference), self.compilation_details_from_context(node));
+                } else {
+                    self.visit_conditionalExpression(expr);
+                }
+            }
+        } else if native.name == "explode" || native.name == "sscanf" {
+            // Output variables are written, not read: they are declared here, and the native receives their name instead of their value.
+            for (i, expr) in argumentsList.as_ref().unwrap().conditionalExpression_all().iter().enumerate() {
+                let is_output = if native.name == "explode" { i == 0 } else { i >= 2 };
+                if is_output {
+                    let variable_identifier = expr.get_text();
+                    let name = variable_identifier.trim_start_matches(['.', '@', '$', '#', '\'']);
+                    let name = name.strip_suffix('$').unwrap_or(name);
+                    if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                        self.register_error(CompilationErrorType::Generic, expr.as_ref(), format!("{} writes to \"{}\", expected a variable name without index.", native.name, variable_identifier));
+                        return;
+                    }
+                    self.current_chunk().add_dynamically_defined_variable(Vm::calculate_hash(&Variable::from_string(&variable_identifier)));
+                    let constant_reference = self.current_chunk().add_constant(Constant::String(variable_identifier));
+                    self.current_chunk().emit_op_code(LoadConstant(constant_reference), self.compilation_details_from_context(node));
                 } else {
                     self.visit_conditionalExpression(expr);
                 }
@@ -720,8 +741,8 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
             self.current_chunk().emit_op_code(LoadConstant(one), self.compilation_details_from_context(ctx));
             self.current_chunk().emit_op_code(Add, self.compilation_details_from_context(ctx));
         } else {
-            self.load_variable(&variable, &ctx.variable().unwrap(), ctx);
             self.current_chunk().emit_op_code(LoadConstant(one), self.compilation_details_from_context(ctx));
+            self.load_variable(&variable, &ctx.variable().unwrap(), ctx);
             self.current_chunk().emit_op_code(NumericOperation(NumericOperation::Subtract), self.compilation_details_from_context(ctx));
         }
         self.store_variable(ctx, variable.clone(), false);
@@ -746,8 +767,8 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
         } else {
             self.load_variable(&variable, &ctx.variable().unwrap(), ctx);
             self.current_chunk().emit_op_code(LoadValue, self.compilation_details_from_context(ctx));
-            self.load_variable(&variable, &ctx.variable().unwrap(), ctx);
             self.current_chunk().emit_op_code(LoadConstant(one), self.compilation_details_from_context(ctx));
+            self.load_variable(&variable, &ctx.variable().unwrap(), ctx);
             self.current_chunk().emit_op_code(NumericOperation(NumericOperation::Subtract), self.compilation_details_from_context(ctx));
             self.store_variable(ctx, variable, false);
         }
@@ -841,30 +862,33 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
     }
 
     fn visit_multiplicativeExpression(&mut self, ctx: &MultiplicativeExpressionContext<'input>) {
-        self.visit_unaryExpression(&ctx.unaryExpression(ctx.unaryExpression_all().len() - 1).unwrap());
-
-        for (i, _) in ctx.unaryExpression_all().iter().enumerate().rev() {
-            if i == ctx.unaryExpression_all().len() - 1 {
-                continue;
-            }
+        let operand_count = ctx.unaryExpression_all().len();
+        // Operands are visited from last to first, so the first operand ends on top of the stack.
+        let mut type_starts = vec![0; operand_count];
+        for i in (0..operand_count).rev() {
+            type_starts[i] = self.type_checker.current_type_len();
             self.visit_unaryExpression(&ctx.unaryExpression(i).unwrap());
-            let operator = ctx.multiplicativeOperator(i).unwrap();
+        }
+        // Operators are grouped from the left: operator i - 1 applies to the result of operands 0..i and to operand i.
+        for i in 1..operand_count {
+            let operator = ctx.multiplicativeOperator(i - 1).unwrap();
+            let is_string = self.type_checker.current_sub_expression_type_from(type_starts[i]).is_some_and(|t| t.is_string());
 
             if operator.Star().is_some() {
-                if self.type_checker.current_sub_expression_type().is_some() && self.type_checker.current_sub_expression_type().unwrap().is_string() {
+                if is_string {
                     self.type_checker.debug_type_checking(ctx, "visit_multiplicativeExpression");
                     self.register_error(Type, ctx, "Multiply operator \"*\" is not allowed for String".to_string());
                 }
                 self.current_chunk().emit_op_code(NumericOperation(NumericOperation::Multiply), self.compilation_details_from_context(operator.as_ref()));
             } else if operator.Slash().is_some() {
                 self.type_checker.debug_type_checking(ctx, "visit_multiplicativeExpression");
-                if self.type_checker.current_sub_expression_type().is_some() && self.type_checker.current_sub_expression_type().unwrap().is_string() {
+                if is_string {
                     self.register_error(Type, ctx, "Divide operator \"/\" is not allowed for String".to_string());
                 }
                 self.current_chunk().emit_op_code(NumericOperation(NumericOperation::Divide), self.compilation_details_from_context(operator.as_ref()));
             } else if operator.Percent().is_some() {
                 self.type_checker.debug_type_checking(ctx, "visit_multiplicativeExpression");
-                if self.type_checker.current_sub_expression_type().is_some() && self.type_checker.current_sub_expression_type().unwrap().is_string() {
+                if is_string {
                     self.register_error(Type, ctx, "Modulo operator \"%\" is not allowed for String".to_string());
                 }
                 self.current_chunk().emit_op_code(NumericOperation(NumericOperation::Modulo), self.compilation_details_from_context(operator.as_ref()));
@@ -873,23 +897,26 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
     }
 
     fn visit_shiftExpression(&mut self, ctx: &ShiftExpressionContext<'input>) {
-        self.visit_additiveExpression(&ctx.additiveExpression(ctx.additiveExpression_all().len() - 1).unwrap());
-
-        for (i, _) in ctx.additiveExpression_all().iter().enumerate().rev() {
-            if i == ctx.additiveExpression_all().len() - 1 {
-                continue;
-            }
+        let operand_count = ctx.additiveExpression_all().len();
+        // Operands are visited from last to first, so the first operand ends on top of the stack.
+        let mut type_starts = vec![0; operand_count];
+        for i in (0..operand_count).rev() {
+            type_starts[i] = self.type_checker.current_type_len();
             self.visit_additiveExpression(&ctx.additiveExpression(i).unwrap());
-            let operator = ctx.shiftOperator(i).unwrap();
+        }
+        // Operators are grouped from the left: operator i - 1 applies to the result of operands 0..i and to operand i.
+        for i in 1..operand_count {
+            let operator = ctx.shiftOperator(i - 1).unwrap();
+            let is_string = self.type_checker.current_sub_expression_type_from(type_starts[i]).is_some_and(|t| t.is_string());
 
             if operator.DoubleLeftCaret().is_some() {
-                if self.type_checker.current_sub_expression_type().is_some() && self.type_checker.current_sub_expression_type().unwrap().is_string() {
+                if is_string {
                     self.type_checker.debug_type_checking(ctx, "visit_shiftExpression");
                     self.register_error(Type, ctx, "Shift operator \"<<\" is not allowed for String".to_string());
                 }
                 self.current_chunk().emit_op_code(NumericOperation(NumericOperation::LeftShift), self.compilation_details_from_context(operator.as_ref()));
             } else if operator.DoubleRightCaret().is_some() {
-                if self.type_checker.current_sub_expression_type().is_some() && self.type_checker.current_sub_expression_type().unwrap().is_string() {
+                if is_string {
                     self.type_checker.debug_type_checking(ctx, "visit_shiftExpression");
                     self.register_error(Type, ctx, "Shift operator \">>\" is not allowed for String".to_string());
                 }
@@ -899,18 +926,21 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
     }
 
     fn visit_additiveExpression(&mut self, ctx: &AdditiveExpressionContext<'input>) {
-        // self.visit_children(ctx);
-        self.visit_multiplicativeExpression(&ctx.multiplicativeExpression(ctx.multiplicativeExpression_all().len() - 1).unwrap());
-        for (i, _) in ctx.multiplicativeExpression_all().iter().enumerate().rev() {
-            if i == ctx.multiplicativeExpression_all().len() - 1 {
-                continue;
-            }
+        let operand_count = ctx.multiplicativeExpression_all().len();
+        // Operands are visited from last to first, so the first operand ends on top of the stack.
+        let mut type_starts = vec![0; operand_count];
+        for i in (0..operand_count).rev() {
+            type_starts[i] = self.type_checker.current_type_len();
             self.visit_multiplicativeExpression(&ctx.multiplicativeExpression(i).unwrap());
-            let operator = ctx.additiveOperator(i).unwrap();
+        }
+        // Operators are grouped from the left: operator i - 1 applies to the result of operands 0..i and to operand i.
+        for i in 1..operand_count {
+            let operator = ctx.additiveOperator(i - 1).unwrap();
+            let is_string = self.type_checker.current_sub_expression_type_from(type_starts[i]).is_some_and(|t| t.is_string());
             if operator.Plus().is_some() {
                 self.current_chunk().emit_op_code(Add, self.compilation_details_from_context(operator.as_ref()));
             } else if operator.Minus().is_some() {
-                if self.type_checker.current_sub_expression_type().is_some() && self.type_checker.current_sub_expression_type().unwrap().is_string() {
+                if is_string {
                     self.type_checker.debug_type_checking(ctx, "visit_additiveExpression");
                     self.register_error(Type, ctx, "Subtraction operator \"-\" is not allowed for String".to_string());
                 }
@@ -1060,6 +1090,25 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
                                 self.load_variable(&variable, &left.variable().unwrap(), ctx);
                             }
                             self.current_chunk().emit_op_code(NumericOperation(NumericOperation::Subtract), self.compilation_details_from_context(ctx));
+                        } else if let Some(op_code) = match assignment_operator.get_text().as_str() {
+                            "*=" => Some(NumericOperation(NumericOperation::Multiply)),
+                            "/=" => Some(NumericOperation(NumericOperation::Divide)),
+                            "%=" => Some(NumericOperation(NumericOperation::Modulo)),
+                            "<<=" => Some(NumericOperation(NumericOperation::LeftShift)),
+                            ">>=" => Some(NumericOperation(NumericOperation::RightShift)),
+                            "&=" => Some(OpCode::BitAnd),
+                            "^=" => Some(OpCode::BitXor),
+                            "|=" => Some(OpCode::BitOr),
+                            _ => None,
+                        } {
+                            if left.variable().is_some() {
+                                let variable = Self::build_variable(&left.variable().unwrap());
+                                if variable.value_ref.is_string() || variable.value_ref.is_string_array() {
+                                    self.register_error(Type, assignment_operator.as_ref(), format!("Operator \"{}\" is not allowed for String", assignment_operator.get_text()));
+                                }
+                                self.load_variable(&variable, &left.variable().unwrap(), assignment_operator.as_ref());
+                            }
+                            self.current_chunk().emit_op_code(op_code, self.compilation_details_from_context(assignment_operator.as_ref()));
                         }
                     }
                     self.visit_assignmentLeftExpression(left);
@@ -1185,6 +1234,11 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
                 self.current_chunk().emit_op_code(OpCode::Equal, self.compilation_details_from_context(ctx));
             } else if operator.Tilde().is_some() {
                 self.current_chunk().emit_op_code(OpCode::BitNot, self.compilation_details_from_context(ctx));
+            } else if operator.Minus().is_some() {
+                // -a is compiled as 0 - a
+                let constant_ref = self.current_chunk().add_constant(Constant::Number(0));
+                self.current_chunk().emit_op_code(LoadConstant(constant_ref), self.compilation_details_from_context(ctx));
+                self.current_chunk().emit_op_code(NumericOperation(NumericOperation::Subtract), self.compilation_details_from_context(ctx));
             }
         }
     }
@@ -1383,6 +1437,22 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
                 self.register_error(Type, ctx, "And operator \"&\" is not allowed for String".to_string());
             }
             self.current_chunk().emit_op_code(OpCode::BitAnd, self.compilation_details_from_context(ctx.equalityExpression(i).unwrap().as_ref()));
+        }
+    }
+
+    fn visit_exclusiveOrExpression(&mut self, ctx: &ExclusiveOrExpressionContext<'input>) {
+        self.visit_andExpression(&ctx.andExpression(ctx.andExpression_all().len() - 1).unwrap());
+
+        for (i, _) in ctx.andExpression_all().iter().enumerate().rev() {
+            if i == ctx.andExpression_all().len() - 1 {
+                continue;
+            }
+            self.visit_andExpression(&ctx.andExpression(i).unwrap());
+            if self.type_checker.current_sub_expression_type().is_some() && self.type_checker.current_sub_expression_type().unwrap().is_string() {
+                self.type_checker.debug_type_checking(ctx, "visit_exclusiveOrExpression");
+                self.register_error(Type, ctx, "Xor operator \"^\" is not allowed for String".to_string());
+            }
+            self.current_chunk().emit_op_code(OpCode::BitXor, self.compilation_details_from_context(ctx.andExpression(i).unwrap().as_ref()));
         }
     }
 

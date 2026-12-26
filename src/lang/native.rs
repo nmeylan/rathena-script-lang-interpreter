@@ -11,7 +11,7 @@ use crate::lang::error::RuntimeError;
 use crate::lang::stack::StackEntry;
 use crate::lang::stack::StackEntry::ConstantPoolReference;
 use crate::lang::thread::Thread;
-use crate::lang::value::{Native, Scope, Value, Variable};
+use crate::lang::value::{Constant, Native, Scope, Value, Variable};
 use crate::lang::vm::{Hashcode, NativeMethodHandler, Vm};
 
 pub(crate) fn handle_native_method(thread: &Thread, native: &Native, class: &Class, instance: &mut Option<Arc<Instance>>, call_frame: &mut CallFrame, arguments: Vec<Value>, arguments_ref: Vec<Option<u64>>, native_method_handler: &&dyn NativeMethodHandler) -> Result<(), RuntimeError> {
@@ -42,6 +42,9 @@ pub(crate) fn handle_native_method(thread: &Thread, native: &Native, class: &Cla
         }
         "inarray" => {
             inarray(thread, &arguments, arguments_ref)?
+        }
+        "countinarray" => {
+            countinarray(thread, &arguments, &arguments_ref)?
         }
         "copyarray" => {
             copyarray(thread, call_frame, native_method_handler, arguments, &class)?
@@ -86,11 +89,311 @@ pub(crate) fn handle_native_method(thread: &Thread, native: &Native, class: &Cla
                 thread.new_runtime_from_temporary(err, "rand first argument should be a number"))?;
             thread.push_constant_on_stack(Value::new_number(arg1.max(arg2)));
         }
+        "getstrlen" => {
+            let string = string_argument(thread, native, &arguments, 0)?;
+            thread.push_constant_on_stack(Value::new_number(string.chars().count() as i32));
+        }
+        "charat" => {
+            let string = string_argument(thread, native, &arguments, 0)?;
+            let index = number_argument(thread, native, &arguments, 1)?;
+            // A negative index becomes larger than any string length
+            let char = string.chars().nth(index as usize);
+            thread.push_constant_on_stack(Value::new_string(char.map_or(String::new(), |char| char.to_string())));
+        }
+        "charisalpha" => {
+            let string = string_argument(thread, native, &arguments, 0)?;
+            let index = number_argument(thread, native, &arguments, 1)?;
+            // A negative index becomes larger than any string length
+            let res = string.chars().nth(index as usize).is_some_and(|char| char.is_ascii_alphabetic());
+            thread.push_constant_on_stack(Value::new_number(res as i32));
+        }
+        "strtoupper" => {
+            let string = string_argument(thread, native, &arguments, 0)?;
+            thread.push_constant_on_stack(Value::new_string(string.to_ascii_uppercase()));
+        }
+        "strtolower" => {
+            let string = string_argument(thread, native, &arguments, 0)?;
+            thread.push_constant_on_stack(Value::new_string(string.to_ascii_lowercase()));
+        }
+        "substr" => {
+            let string = string_argument(thread, native, &arguments, 0)?;
+            let start = number_argument(thread, native, &arguments, 1)?;
+            let end = number_argument(thread, native, &arguments, 2)?;
+            let res = if start >= 0 && start <= end && (end as usize) < string.chars().count() {
+                string.chars().skip(start as usize).take((end - start) as usize + 1).collect()
+            } else {
+                String::new()
+            };
+            thread.push_constant_on_stack(Value::new_string(res));
+        }
+        "insertchar" => {
+            let string = string_argument(thread, native, &arguments, 0)?;
+            let char = string_argument(thread, native, &arguments, 1)?.chars().next();
+            // A negative index becomes larger than any string length, so the char goes at the end
+            let index = number_argument(thread, native, &arguments, 2)? as usize;
+            let res = string.chars().take(index).chain(char).chain(string.chars().skip(index)).collect();
+            thread.push_constant_on_stack(Value::new_string(res));
+        }
+        "delchar" => {
+            let string = string_argument(thread, native, &arguments, 0)?;
+            // A negative index becomes larger than any string length, so no char is deleted
+            let index = number_argument(thread, native, &arguments, 1)? as usize;
+            let res = string.chars().enumerate().filter(|(i, _)| *i != index).map(|(_, char)| char).collect();
+            thread.push_constant_on_stack(Value::new_string(res));
+        }
+        "compare" => {
+            let string = string_argument(thread, native, &arguments, 0)?.to_ascii_lowercase();
+            let search = string_argument(thread, native, &arguments, 1)?.to_ascii_lowercase();
+            thread.push_constant_on_stack(Value::new_number(string.contains(&search) as i32));
+        }
+        "atoi" => {
+            let string = string_argument(thread, native, &arguments, 0)?;
+            let value = parse_integer(&string, 10).map_or(0, |(value, _)| value);
+            // Like the (int) cast of C: "4294967297" gives 1
+            thread.push_constant_on_stack(Value::new_number(value as i32));
+        }
+        "strtol" => {
+            let string = string_argument(thread, native, &arguments, 0)?;
+            let base = number_argument(thread, native, &arguments, 1)?;
+            let value = parse_integer(&string, base).map_or(0, |(value, _)| value);
+            thread.push_constant_on_stack(Value::new_number(value.clamp(i32::MIN as i64, i32::MAX as i64) as i32));
+        }
+        "strpos" => {
+            strpos(thread, native, &arguments)?
+        }
+        "replacestr" => {
+            replacestr(thread, native, &arguments)?
+        }
+        "countstr" => {
+            let string = string_argument(thread, native, &arguments, 0)?;
+            let matches = find_matches(thread, native, &arguments, &string, 2)?;
+            thread.push_constant_on_stack(Value::new_number(matches.len() as i32));
+        }
+        "explode" => {
+            explode(thread, native, class, instance, call_frame, native_method_handler, &arguments)?
+        }
+        "sscanf" => {
+            sscanf(thread, native, class, instance, call_frame, native_method_handler, &arguments)?
+        }
         _ => {
             return Err(RuntimeError::new_string(thread.current_source_line.clone(), thread.stack_traces.clone(), format!("Native function {} is not handled yet!", native.name)));
         }
     }
     Ok(())
+}
+
+const ARGUMENT_POSITIONS: [&str; 5] = ["first", "second", "third", "fourth", "fifth"];
+
+fn string_argument(thread: &Thread, native: &Native, arguments: &[Value], index: usize) -> Result<String, RuntimeError> {
+    let argument = value_or_default(thread, &arguments[index]);
+    // A number is converted to text, as in rAthena
+    if let Ok(number) = argument.number_value() {
+        return Ok(number.to_string());
+    }
+    argument.string_value().cloned().map_err(|err|
+        thread.new_runtime_from_temporary(err, format!("{} {} argument should be a string", native.name, ARGUMENT_POSITIONS[index]).as_str()))
+}
+
+fn number_argument(thread: &Thread, native: &Native, arguments: &[Value], index: usize) -> Result<i32, RuntimeError> {
+    value_or_default(thread, &arguments[index]).number_value().map_err(|err|
+        thread.new_runtime_from_temporary(err, format!("{} {} argument should be a number", native.name, ARGUMENT_POSITIONS[index]).as_str()))
+}
+
+// An array element without value reads as "" or 0
+fn value_or_default(thread: &Thread, argument: &Value) -> Value {
+    if let Value::ArrayEntry(Some((owner_reference, reference, None, _))) = argument {
+        let array = thread.vm.array_from_heap_reference(*owner_reference, *reference).unwrap();
+        return if array.value_type.match_value(&Value::new_empty_string()) { Value::new_string(String::new()) } else { Value::new_number(0) };
+    }
+    argument.clone()
+}
+
+// Same rules as C strtol. Returns the value, limited to i64, and the number of bytes read. None when there is no number or when base is invalid
+fn parse_integer(string: &str, base: i32) -> Option<(i64, usize)> {
+    let bytes = string.as_bytes();
+    let mut index = bytes.iter().take_while(|byte| matches!(byte, b' ' | b'\t'..=b'\r')).count();
+    let is_negative = bytes.get(index) == Some(&b'-');
+    if matches!(bytes.get(index), Some(b'+' | b'-')) {
+        index += 1;
+    }
+    let has_hexadecimal_prefix = matches!(bytes.get(index..index + 3), Some([b'0', b'x' | b'X', digit]) if digit.is_ascii_hexdigit());
+    let base = match base {
+        0 | 16 if has_hexadecimal_prefix => {
+            index += 2;
+            16
+        }
+        0 if bytes.get(index) == Some(&b'0') => 8,
+        0 => 10,
+        2..=36 => base as u32,
+        _ => return None
+    };
+    let digits_start = index;
+    let mut value: i64 = 0;
+    while let Some(digit) = bytes.get(index).and_then(|byte| (*byte as char).to_digit(base)) {
+        value = value.saturating_mul(base as i64);
+        value = if is_negative { value.saturating_sub(digit as i64) } else { value.saturating_add(digit as i64) };
+        index += 1;
+    }
+    if index == digits_start {
+        return None;
+    }
+    Some((value, index))
+}
+
+fn strpos(thread: &Thread, native: &Native, arguments: &[Value]) -> Result<(), RuntimeError> {
+    let string = string_argument(thread, native, arguments, 0)?;
+    let search = string_argument(thread, native, arguments, 1)?;
+    let offset = if arguments.len() > 2 { number_argument(thread, native, arguments, 2)? } else { 0 };
+    // Positions count characters. A negative offset becomes larger than any string length
+    let position = string.char_indices().nth(offset as usize)
+        .filter(|_| !search.is_empty())
+        .and_then(|(start, _)| string[start..].find(&search).map(|index| string[..start + index].chars().count() as i32));
+    thread.push_constant_on_stack(Value::new_number(position.unwrap_or(-1)));
+    Ok(())
+}
+
+fn replacestr(thread: &Thread, native: &Native, arguments: &[Value]) -> Result<(), RuntimeError> {
+    let string = string_argument(thread, native, arguments, 0)?;
+    let search_len = string_argument(thread, native, arguments, 1)?.len();
+    let replacement = string_argument(thread, native, arguments, 2)?;
+    let count = if arguments.len() > 4 { number_argument(thread, native, arguments, 4)? } else { -1 };
+    if count == 0 {
+        return Err(thread.new_runtime_error(format!("{} fifth argument should not be 0", native.name)));
+    }
+    let matches = find_matches(thread, native, arguments, &string, 3)?;
+    let mut res = String::new();
+    let mut index = 0;
+    // A negative count becomes larger than any number of matches
+    for match_index in matches.into_iter().take(count as usize) {
+        res.push_str(&string[index..match_index]);
+        res.push_str(&replacement);
+        index = match_index + search_len;
+    }
+    res.push_str(&string[index..]);
+    thread.push_constant_on_stack(Value::new_string(res));
+    Ok(())
+}
+
+// Byte index of each match of the second argument in string. The optional argument at use_case_index is 0 to ignore the letter case
+fn find_matches(thread: &Thread, native: &Native, arguments: &[Value], string: &str, use_case_index: usize) -> Result<Vec<usize>, RuntimeError> {
+    let search = string_argument(thread, native, arguments, 1)?;
+    if search.is_empty() {
+        return Err(thread.new_runtime_error(format!("{} second argument should not be empty", native.name)));
+    }
+    let ignore_case = arguments.len() > use_case_index && number_argument(thread, native, arguments, use_case_index)? == 0;
+    let (string, search) = if ignore_case {
+        // to_ascii_lowercase keeps the byte length, so the indexes are valid in the original string
+        (string.to_ascii_lowercase(), search.to_ascii_lowercase())
+    } else {
+        (string.to_string(), search)
+    };
+    Ok(string.match_indices(&search).map(|(index, _)| index).collect())
+}
+
+fn explode(thread: &Thread, native: &Native, class: &Class, instance: &mut Option<Arc<Instance>>, call_frame: &mut CallFrame, native_method_handler: &&dyn NativeMethodHandler, arguments: &[Value]) -> Result<(), RuntimeError> {
+    // The compiler replaced the first argument by the variable name
+    let variable = Variable::from_string(&format!("{}[0]", arguments[0].string_value().unwrap()));
+    if !variable.value_ref.is_string_array() {
+        return Err(thread.new_runtime_error(format!("{} first argument should be a string array name", native.name)));
+    }
+    let string = string_argument(thread, native, arguments, 1)?;
+    let delimiter = string_argument(thread, native, arguments, 2)?;
+    let parts: Vec<&str> = match delimiter.chars().next() {
+        Some(delimiter) => string.split(delimiter).collect(),
+        None => vec![string.as_str()],
+    };
+    let owner_reference = match variable.scope {
+        Scope::Instance => instance.as_ref().ok_or_else(|| thread.new_runtime_error("Can't store instance variable in a static(non-instance) context".to_string()))?.hash_code(),
+        Scope::Npc => class.hash_code(),
+        Scope::Local => call_frame.hash_code(),
+        _ => Vm::calculate_hash(&variable),
+    };
+    let variable_reference = Vm::calculate_hash(&variable);
+    thread.variable_assign_reference(class, instance, call_frame, native_method_handler, variable, owner_reference)?;
+    // variable_assign_reference pushed the array reference, explode returns nothing
+    thread.stack.pop().map_err(|err| thread.new_runtime_from_temporary(err.clone(), err.message.as_str()))?;
+    let array = thread.vm.array_from_heap_reference(owner_reference, variable_reference).unwrap();
+    for (index, part) in parts.iter().enumerate() {
+        let part_reference = thread.vm.add_in_constant_pool(Value::new_string(part.to_string()));
+        array.assign::<Box<dyn Fn(Array)>>(index, Some(part_reference), None);
+    }
+    let maybe_callback = thread.array_update_callback(call_frame, native_method_handler, array.clone(), &class);
+    if let Some(callback) = maybe_callback {
+        callback(array.as_ref().clone());
+    }
+    Ok(())
+}
+
+fn sscanf(thread: &Thread, native: &Native, class: &Class, instance: &mut Option<Arc<Instance>>, call_frame: &mut CallFrame, native_method_handler: &&dyn NativeMethodHandler, arguments: &[Value]) -> Result<(), RuntimeError> {
+    let string = string_argument(thread, native, arguments, 0)?;
+    let format = string_argument(thread, native, arguments, 1)?;
+    // The compiler replaced the next arguments by the variable names
+    let outputs = &arguments[2..];
+    let (values, result) = scan(&string, &format, outputs.len()).map_err(|message| thread.new_runtime_error(message))?;
+    let mut values = values.into_iter();
+    for output in outputs {
+        let variable = Variable::from_string(output.string_value().unwrap());
+        let value = if let Some(value) = values.next() {
+            value
+        } else if variable.scope != Scope::Local || call_frame.get_local(Vm::calculate_hash(&variable)).is_some_and(|local| local.value_ref.is_set()) {
+            continue;
+        } else if variable.value_ref.is_string() {
+            Value::new_string(String::new())
+        } else {
+            Value::new_number(0)
+        };
+        thread.push_constant_on_stack(value);
+        let owner_reference = call_frame.hash_code(); // only used for arrays
+        thread.variable_assign_reference(class, instance, call_frame, native_method_handler, variable, owner_reference)?;
+    }
+    thread.push_constant_on_stack(Value::new_number(result));
+    Ok(())
+}
+
+// Returns the values converted before the first failure, and the result of sscanf: the number of values, or -1 when a conversion failed
+fn scan(mut input: &str, format: &str, max_values: usize) -> Result<(Vec<Value>, i32), String> {
+    let mut values = vec![];
+    if input.is_empty() && !format.is_empty() {
+        return Ok((values, -1));
+    }
+    let mut is_matching = true;
+    let mut format_chars = format.chars();
+    while let Some(format_char) = format_chars.next() {
+        if format_char.is_ascii_whitespace() {
+            input = input.trim_ascii_start();
+            continue;
+        }
+        let conversion = if format_char == '%' {
+            input = input.trim_ascii_start();
+            format_chars.next()
+        } else {
+            Some('%')
+        };
+        let converted = match conversion {
+            Some('%') => { // text of the format, or %%
+                match input.strip_prefix(format_char) {
+                    Some(rest) => input = rest,
+                    None => is_matching = false, // makes the next conversion fail. After the last conversion it is ignored, like in C
+                }
+                continue;
+            }
+            Some('d') => parse_integer(input, 10).map(|(value, length)| (Value::new_number(value as i32), length)),
+            Some('s') => {
+                let length = input.find(|c: char| c.is_ascii_whitespace()).unwrap_or(input.len());
+                (length > 0).then(|| (Value::new_string(input[..length].to_string()), length))
+            }
+            _ => return Err(format!("sscanf only supports %d, %s and %% in format \"{}\"", format)),
+        };
+        match converted {
+            Some((value, length)) if is_matching && values.len() < max_values => {
+                values.push(value);
+                input = &input[length..];
+            }
+            _ => return Ok((values, -1)),
+        }
+    }
+    let result = values.len() as i32;
+    Ok((values, result))
 }
 
 fn getvariableofnpc(thread: &Thread, instance: &Option<Arc<Instance>>, call_frame: &mut CallFrame, arguments: Vec<Value>) -> Result<(), RuntimeError> {
@@ -217,6 +520,41 @@ fn inarray(thread: &Thread, arguments: &[Value], arguments_ref: Vec<Option<u64>>
     let index_constant_ref = thread.vm.add_in_constant_pool(Value::Number(Some(index as i32)));
     thread.stack.push(StackEntry::ConstantPoolReference(index_constant_ref));
     Ok(())
+}
+
+fn countinarray(thread: &Thread, arguments: &[Value], arguments_ref: &[Option<u64>]) -> Result<(), RuntimeError> {
+    let (first_is_string, first_values, first_index) = countinarray_values(thread, &arguments[0], arguments_ref[0]);
+    let (second_is_string, second_values, second_index) = countinarray_values(thread, &arguments[1], arguments_ref[1]);
+    let mut count = 0;
+    if !first_values.is_empty() && !second_values.is_empty() {
+        // A negative index becomes larger than any array size
+        if first_index >= first_values.len() || second_index >= second_values.len() {
+            return Err(thread.new_runtime_error("countinarray start index should be lower than array size".to_string()));
+        }
+        if first_is_string != second_is_string {
+            return Err(thread.new_runtime_error("countinarray arguments should be both strings or both numbers".to_string()));
+        }
+        for value in &first_values[first_index..] {
+            count += second_values[second_index..].iter().filter(|other| *other == value).count();
+        }
+    }
+    thread.push_constant_on_stack(Value::new_number(count as i32));
+    Ok(())
+}
+
+// Type, constant references and start index of an argument: a whole array, an array element (rest of the array from its index) or a single value
+fn countinarray_values(thread: &Thread, argument: &Value, argument_ref: Option<u64>) -> (bool, Vec<u64>, usize) {
+    let (owner_reference, reference, index) = match argument {
+        Value::Reference(Some((owner_reference, reference))) => (*owner_reference, *reference, 0),
+        Value::ArrayEntry(Some((owner_reference, reference, _, index))) => (*owner_reference, *reference, *index),
+        _ => return (argument.is_string(), vec![argument_ref.unwrap()], 0)
+    };
+    let array = thread.vm.array_from_heap_reference(owner_reference, reference).unwrap();
+    let is_string = array.value_type.match_value(&Value::new_empty_string());
+    // An array element without value reads as "" or 0
+    let default_reference = Vm::calculate_hash(&if is_string { Constant::String(String::new()) } else { Constant::Number(0) });
+    let values = array.values.read().unwrap().iter().map(|value| value.unwrap_or(default_reference)).collect();
+    (is_string, values, index)
 }
 
 fn deletearray(thread: &Thread, call_frame: &mut CallFrame, native_method_handler: &&dyn NativeMethodHandler, arguments: &[Value], class: &Class) -> Result<(), RuntimeError> {

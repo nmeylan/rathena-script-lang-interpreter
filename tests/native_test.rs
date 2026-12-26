@@ -87,6 +87,180 @@ fn implode_test() {
     assert_eq!(String::from("Hello World this is implode function"), events.lock().unwrap().get("a").unwrap().value.string_value().unwrap().clone());
 }
 #[test]
+fn input_variable_is_read_by_its_exact_name() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    input .@a;
+    .@a$ = "x";
+    vm_dump_var("number", .@a);
+    vm_dump_var("string", .@a$);
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(10, events.lock().unwrap().get("number").unwrap().value.number_value().unwrap());
+    assert_eq!(String::from("x"), events.lock().unwrap().get("string").unwrap().value.string_value().unwrap().clone());
+}
+#[test]
+fn explode_writes_parts_in_array() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    explode(.@a$, "1:2::3:", ":");
+    vm_dump_var("first", implode(.@a$, "|"));
+    vm_dump_var("first_size", getarraysize(.@a$));
+    explode(.@a$, "x:y", ":");
+    vm_dump_var("shorter", implode(.@a$, "|"));
+    vm_dump_var("shorter_size", getarraysize(.@a$));
+    explode(.@b$, "a:b", "");
+    vm_dump_var("empty_delimiter", .@b$[0]);
+    vm_dump_var("empty_delimiter_size", getarraysize(.@b$));
+    explode(.@c$, "a::b", "::");
+    vm_dump_var("long_delimiter", implode(.@c$, "|"));
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    for (name, expected) in [("first", "1|2||3|"), ("shorter", "x|y||3|"), ("empty_delimiter", "a:b"), ("long_delimiter", "a||b")] {
+        assert_eq!(expected, events.lock().unwrap().get(name).unwrap().value.string_value().unwrap(), "{}", name);
+    }
+    for (name, expected) in [("first_size", 5), ("shorter_size", 5), ("empty_delimiter_size", 1)] {
+        assert_eq!(expected, events.lock().unwrap().get(name).unwrap().value.number_value().unwrap(), "{}", name);
+    }
+}
+#[test]
+fn explode_writes_in_each_variable_scope() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    .@weapon$ = "1101:4";
+    explode(.@weapon$, .@weapon$, ":");
+    vm_dump_var("weapon", .@weapon$[1]);
+    .@module = 1;
+    explode(.@module$, "a:local", ":");
+    vm_dump_var("local", .@module$[1]);
+    vm_dump_var("local_number", .@module);
+    .x = 2;
+    explode(.x$, "a:npc", ":");
+    vm_dump_var("npc", .x$[1]);
+    vm_dump_var("npc_number", .x);
+    'y = 3;
+    explode('y$, "a:instance", ":");
+    vm_dump_var("instance", 'y$[1]);
+    vm_dump_var("instance_number", 'y);
+    explode($z$, "a:b:c", ":");
+    deletearray($z$[0], getarraysize($z$));
+    explode($z$, "d:e", ":");
+    vm_dump_var("global_first", $z$[0]);
+    vm_dump_var("global_second", $z$[1]);
+    vm_dump_var("global_size", getarraysize($z$));
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    for (name, expected) in [("weapon", "4"), ("local", "local"), ("npc", "npc"), ("instance", "instance"), ("global_first", "d"), ("global_second", "e")] {
+        assert_eq!(expected, events.lock().unwrap().get(name).unwrap().value.string_value().unwrap(), "{}", name);
+    }
+    for (name, expected) in [("local_number", 1), ("npc_number", 2), ("instance_number", 3), ("global_size", 2)] {
+        assert_eq!(expected, events.lock().unwrap().get(name).unwrap().value.number_value().unwrap(), "{}", name);
+    }
+}
+#[test]
+fn explode_output_with_index_is_a_compile_error() {
+    // Given
+    let script = r#"explode(.@a$[0], "a:b", ":");"#;
+    // When
+    let errors = compile_script(script, compiler::DebugFlag::None.value()).err().unwrap();
+    // Then
+    assert_eq!("explode writes to \".@a$[0]\", expected a variable name without index.", errors[0].message);
+}
+#[test]
+fn sscanf_writes_matched_values_in_outputs() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    vm_dump_var("match", sscanf("rate 50% -7 Poring Red", "rate %d%% %d %s", .@rate, .level, .@name$));
+    vm_dump_var("match_rate", .@rate);
+    vm_dump_var("match_level", .level);
+    vm_dump_var("match_name", .@name$);
+    vm_dump_var("no_match", sscanf("Ant Hell", "wp%d", .@id));
+    vm_dump_var("no_match_id", .@id);
+    .@kept = 8;
+    vm_dump_var("second_fails", sscanf("4 abc", "%d %d", .@first, .@kept));
+    vm_dump_var("second_fails_first", .@first);
+    vm_dump_var("second_fails_kept", .@kept);
+    vm_dump_var("empty", sscanf("", "%d", .@none));
+    vm_dump_var("empty_none", .@none);
+    vm_dump_var("few_variables", sscanf("1 2", "%d %d", .@only));
+    vm_dump_var("few_variables_only", .@only);
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!("Poring", events.lock().unwrap().get("match_name").unwrap().value.string_value().unwrap());
+    for (name, expected) in [("match", 3), ("match_rate", 50), ("match_level", -7), ("no_match", -1), ("no_match_id", 0),
+        ("second_fails", -1), ("second_fails_first", 4), ("second_fails_kept", 8), ("empty", -1), ("empty_none", 0), ("few_variables", -1), ("few_variables_only", 1)] {
+        assert_eq!(expected, events.lock().unwrap().get(name).unwrap().value.number_value().unwrap(), "{}", name);
+    }
+}
+#[test]
+fn sscanf_as_a_statement_in_a_function() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    vm_dump_var("result", 1000 + my_func("a1", 20));
+    function my_func {
+        sscanf(getarg(0), "a%d", .@one);
+        sscanf("b2", "b%d", .@two);
+        sscanf("c", "d%d", .@zero);
+        setarray .@values[0], 100, 200;
+        return .@values[1] + getarg(1) + .@one + .@two + .@zero;
+    }
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(1223, events.lock().unwrap().get("result").unwrap().value.number_value().unwrap());
+}
+#[test]
+fn sscanf_with_wrong_format_or_output_type_is_a_runtime_error() {
+    for (call, expected) in [
+        (r#"sscanf("12", "%x", .@num);"#, r#"sscanf only supports %d, %s and %% in format "%x""#),
+        (r#"sscanf("12", "%d", .@num$);"#, "tried to assign a Number to a variable declared as String"),
+    ] {
+        // Given
+        let script = compile_script(call, compiler::DebugFlag::None.value()).unwrap();
+        let vm = crate::common::setup_vm(DebugFlag::None.value());
+        let vm_hook = VmHook::new(Box::new(|_| {}));
+        Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+        // When
+        let runtime_error = Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).err().unwrap();
+        // Then
+        assert_eq!(expected, runtime_error.message);
+    }
+}
+#[test]
 fn native_handler_can_be_reused_with_different_thread_constants() {
     // Given
     let received = Arc::new(Mutex::new(vec![]));

@@ -288,13 +288,24 @@ impl<'constant> Thread<'constant> {
                     let reference = self.vm.add_in_constant_pool(result_as_number);
                     self.stack.push(StackEntry::ConstantPoolReference(reference));
                 }
+                OpCode::BitXor => {
+                    let stack_entry1 = self.stack.pop().map_err(|err| self.new_runtime_from_temporary(err.clone(), err.message.as_str()))?;
+                    let stack_entry2 = self.stack.pop().map_err(|err| self.new_runtime_from_temporary(err.clone(), err.message.as_str()))?;
+                    let v1 = self.value_from_stack_entry(&stack_entry1, &call_frame, class, instance)?;
+                    let v2 = self.value_from_stack_entry(&stack_entry2, &call_frame, class, instance)?;
+                    let result = v1.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))?
+                        ^ v2.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))?;
+                    let result_as_number = Value::Number(Some(result));
+                    let reference = self.vm.add_in_constant_pool(result_as_number);
+                    self.stack.push(StackEntry::ConstantPoolReference(reference));
+                }
                 OpCode::LogicalAnd => {
                     let stack_entry1 = self.stack.pop().map_err(|err| self.new_runtime_from_temporary(err.clone(), err.message.as_str()))?;
                     let stack_entry2 = self.stack.pop().map_err(|err| self.new_runtime_from_temporary(err.clone(), err.message.as_str()))?;
                     let v1 = self.value_from_stack_entry(&stack_entry1, &call_frame, class, instance)?;
                     let v2 = self.value_from_stack_entry(&stack_entry2, &call_frame, class, instance)?;
                     let comparison_result = if v2.is_number() && v1.is_number() {
-                        v1.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))? > 0 && v2.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))? > 0
+                        v1.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))? != 0 && v2.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))? != 0
                     } else { false };
                     let result_as_number = Value::Number(Some(if comparison_result { 1 } else { 0 }));
                     let reference = self.vm.add_in_constant_pool(result_as_number);
@@ -306,7 +317,7 @@ impl<'constant> Thread<'constant> {
                     let v1 = self.value_from_stack_entry(&stack_entry1, &call_frame, class, instance)?;
                     let v2 = self.value_from_stack_entry(&stack_entry2, &call_frame, class, instance)?;
                     let comparison_result = if v2.is_number() && v1.is_number() {
-                        v1.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))? == 1 || v2.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))? == 1
+                        v1.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))? != 0 || v2.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))? != 0
                     } else { false };
                     let result_as_number = Value::Number(Some(if comparison_result { 1 } else { 0 }));
                     let reference = self.vm.add_in_constant_pool(result_as_number);
@@ -364,6 +375,8 @@ impl<'constant> Thread<'constant> {
                         let res = match operation {
                             NumericOperation::Subtract => v1.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))? - v2.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))?,
                             NumericOperation::Multiply => v1.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))? * v2.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))?,
+                            NumericOperation::Divide | NumericOperation::Modulo if v2.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))? == 0 =>
+                                return Err(self.new_runtime_error("Division by zero".to_string())),
                             NumericOperation::Divide => v1.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))? / v2.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))?,
                             NumericOperation::Modulo => v1.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))? % v2.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))?,
                             NumericOperation::Add => v1.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))? + v2.number_value().map_err(|err| self.new_runtime_from_temporary(err, ""))?,
