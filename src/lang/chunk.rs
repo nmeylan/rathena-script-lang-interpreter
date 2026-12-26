@@ -132,6 +132,11 @@ impl ClassFile {
             Scope::Instance => self.instance_variables.borrow(),
             _ => cell.borrow()
         };
+        // The search below ignores the type, it can return ".@a" for ".@a$"
+        let hash = Vm::calculate_hash(variable);
+        if variables.contains_key(&hash) {
+            return Ok(hash);
+        }
         let maybe_found = variables.iter().find(|(_reference, local)| *local == variable);
         if let Some((reference, _)) = maybe_found.as_ref() {
             Ok(**reference)
@@ -344,6 +349,11 @@ impl Chunk {
 
     pub fn load_local(&self, variable: &Variable) -> Result<u64, String> {
         let locals = self.locals.borrow();
+        // The search below ignores the type, it can return ".@a" for ".@a$"
+        let hash = Vm::calculate_hash(variable);
+        if locals.contains_key(&hash) {
+            return Ok(hash);
+        }
         let maybe_found = locals.iter().find(|(_reference, local)| *local == variable);
         if let Some((reference, _)) = maybe_found.as_ref() {
             Ok(**reference)

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 use rathena_script_lang_interpreter::lang::vm::{DebugFlag, Vm};
 use common::Event;
 use rathena_script_lang_interpreter::lang::compiler;
+use rathena_script_lang_interpreter::lang::value::Value;
 
 
 use crate::common::{compile_script, VmHook};
@@ -402,4 +403,42 @@ fn load_then_inc() {
     // Then
     assert_eq!(0, events.lock().unwrap().get("a").unwrap().value.number_value().unwrap().clone());
     assert_eq!(1, events.lock().unwrap().get("b").unwrap().value.number_value().unwrap().clone());
+}
+
+#[test]
+fn variables_with_same_name_and_different_type() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let names = ["a", "module", "count", "item", "name", "value"];
+    let prefixes = [".@", ".", "'"];
+    let mut assignments = String::new();
+    let mut reads = String::new();
+    for prefix in prefixes {
+        for name in names {
+            let variable = format!("{prefix}{name}");
+            assignments.push_str(&format!("{variable} = 5; {variable}$ = \"text\";\n"));
+            reads.push_str(&format!("vm_dump_var(\"{variable}\", {variable}); vm_dump_var(\"{variable}$\", {variable}$);\n"));
+        }
+    }
+    for name in names {
+        let variable = format!(".@input_{name}");
+        assignments.push_str(&format!("{variable}$ = \"text\"; input {variable}; if ({variable} > 5) {variable} = 5;\n"));
+        reads.push_str(&format!("vm_dump_var(\"{variable}\", {variable}); vm_dump_var(\"{variable}$\", {variable}$);\n"));
+    }
+    let script = compile_script(&format!("{assignments}{reads}"), compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    let events = events.lock().unwrap();
+    for prefix in [".@", ".", "'", ".@input_"] {
+        for name in names {
+            let variable = format!("{prefix}{name}");
+            assert_eq!(Value::new_number(5), events.get(&variable).unwrap().value, "{variable}");
+            assert_eq!(Value::new_string("text".to_string()), events.get(&format!("{variable}$")).unwrap().value, "{variable}$");
+        }
+    }
 }
