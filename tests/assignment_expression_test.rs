@@ -51,6 +51,27 @@ fn double_assigment() {
 }
 
 #[test]
+fn assignment_in_parentheses_as_an_expression() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    .@n = 0;
+    while ((.@s = .@n + 1) != 4) .@n++;
+    vm_dump_var("s", .@s);
+    vm_dump_var("n", .@n);
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(4, events.lock().unwrap().get("s").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(3, events.lock().unwrap().get("n").unwrap().value.number_value().unwrap().clone());
+}
+
+#[test]
 fn hex_number() {
     // Given
     let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));

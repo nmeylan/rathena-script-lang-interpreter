@@ -461,3 +461,35 @@ fn setarray_with_getd() {
     assert!(runtime_error.to_string().starts_with("setarray first argument should be array name"));
     assert!(vm_hook.global_variable_store.lock().unwrap().is_empty());
 }
+
+#[test]
+fn copyarray_with_getd() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    function	Next_name	{
+        .calls++;
+        return ".d" + .calls;
+    }
+    .calls = 0;
+    setarray .@s[0], 7, 8, 9;
+    copyarray getd(Next_name() + "[1]"), getd(".@s[0]"), 3;
+    vm_dump_var("d1_1", .d1[1]);
+    vm_dump_var("d1_2", .d1[2]);
+    vm_dump_var("d1_3", .d1[3]);
+    vm_dump_var("d1_size", getarraysize(.d1));
+    vm_dump_var("calls", .calls);
+"#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(7, events.lock().unwrap().get("d1_1").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(8, events.lock().unwrap().get("d1_2").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(9, events.lock().unwrap().get("d1_3").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(4, events.lock().unwrap().get("d1_size").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(1, events.lock().unwrap().get("calls").unwrap().value.number_value().unwrap().clone());
+}

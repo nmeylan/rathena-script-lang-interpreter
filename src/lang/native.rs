@@ -454,11 +454,7 @@ fn load_array_index_value(thread: &Thread, class: &Class, instance: &Option<Arc<
     } else {
         call_frame.hash_code()
     };
-    let array = thread.vm.array_from_heap_reference(owner_reference, variable_reference).unwrap();
-    let array_index = array_index_from_string(variable_identifier);
-
-    thread.stack.push(ConstantPoolReference(array.get(array_index)
-        .map_err(|err| RuntimeError::from_temporary(thread.current_source_line.clone(), thread.stack_traces.clone(), err))?.unwrap()));
+    thread.stack.push(StackEntry::ArrayHeapReference((owner_reference, variable_reference, array_index_from_string(variable_identifier))));
 
     Ok(())
 }
