@@ -376,3 +376,63 @@ fn second_class_with_the_same_name_is_an_error() {
     messages.sort();
     assert_eq!(vec!["Class Guide is already defined in file \"_MainScript\" at line \"l2\"".to_string(), "Variable \".@c\" is undefined.".to_string()], messages);
 }
+
+#[test]
+fn runtime_error_in_on_init_does_not_stop_the_other_classes() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let classes = compile(r#"
+    - script A -1, {
+        OnInit:
+            .@x = 1 / 0;
+            end;
+    }
+    - script B -1, {
+        OnInit:
+            vm_dump_var("b_init", 1);
+            end;
+    }
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    let vm_hook = VmHook::new(Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    // When
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    // Then
+    assert_eq!(1, events.lock().unwrap().get("b_init").unwrap().value.number_value().unwrap().clone());
+    assert!(vm.contains_class("A"));
+}
+
+#[test]
+fn on_init_runs_after_all_classes_are_registered() {
+    // Given
+    let classes = compile(r#"
+    - script A -1, {
+        OnInit:
+            println("a");
+            end;
+    }
+    - script B -1, {
+        OnInit:
+            println("b");
+            end;
+    }
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    let b_found_at_calls = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let b_found_at_calls_clone = b_found_at_calls.clone();
+    let vm_hook = VmHook::new_with_custom_handler(
+        Box::new(|_e| {}),
+        Box::new(move |native_name, thread| {
+            if native_name.eq("println") {
+                b_found_at_calls_clone.lock().unwrap().push(thread.vm.contains_class("B"));
+                return false;
+            }
+            true
+        }),
+    );
+    // When
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    // Then
+    assert_eq!(vec![true, true], *b_found_at_calls.lock().unwrap());
+}

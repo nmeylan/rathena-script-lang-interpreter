@@ -97,8 +97,8 @@ Workaround: assign both variables before the first read.
 ## Double minus
 `- -.@a` without parentheses is a runtime error. Workaround: `-(-.@a)`.
 
-## Error in `OnInit`
-A runtime error in an `OnInit` label panics in `Vm::bootstrap`.
+## `sleep` in `OnInit`
+`Vm::bootstrap` runs each `OnInit` to its end. An `OnInit` that loops on `sleep` blocks it, unless the host's `sleep` stops the thread with `Thread::abort`.
 
 # Architecture
 ## Language specificity

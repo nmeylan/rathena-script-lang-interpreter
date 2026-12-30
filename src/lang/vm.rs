@@ -204,6 +204,7 @@ impl Vm {
     }
 
     pub fn bootstrap(vm: Arc<Vm>, mut classes: Vec<ClassFile>, native_method_handler: Box<&dyn NativeMethodHandler>) {
+        let mut registered_classes = vec![];
         for class in classes.iter_mut() {
             if vm.contains_class(class.name.as_str()) {
                 continue;
@@ -212,8 +213,12 @@ impl Vm {
                 let chunk = &mut function.chunk.clone();
                 vm.extend_constant_pool(std::mem::take(&mut chunk.constants_storage.borrow_mut()));
             }
-            let class_rc = vm.register_class(class);
-            Self::bootstrap_class(vm.clone(), class_rc, native_method_handler.clone()).unwrap();
+            registered_classes.push(vm.register_class(class));
+        }
+        // An "OnInit" can use any class: they are all registered before the first one runs
+        for class in registered_classes {
+            // The error is already printed: an error in "OnInit" does not stop the other classes
+            let _ = Self::bootstrap_class(vm.clone(), class, native_method_handler.clone());
         }
     }
     pub fn bootstrap_without_init(vm: Arc<Vm>, mut classes: Vec<ClassFile>) {
