@@ -283,3 +283,48 @@ fn native_handler_can_be_reused_with_different_thread_constants() {
     // Then
     assert_eq!(*received.lock().unwrap(), vec![(1, Some("first".to_string()), None), (2, Some("second".to_string()), None), (0, None, None)]);
 }
+
+#[test]
+fn native_without_parentheses_is_called() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let events_clone = events.clone();
+    let script = compile_script(r#"
+    .@a = 1;
+    switch (.@a) {
+        case 1:
+            getargcount;
+            vm_dump_locals;
+            break;
+    }
+    vm_dump_var("after", 2);
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    let vm_hook = VmHook::new(Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    // When
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(1, events.lock().unwrap().get("a").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(2, events.lock().unwrap().get("after").unwrap().value.number_value().unwrap().clone());
+}
+
+#[test]
+fn name_without_parentheses_is_only_a_call_for_a_native() {
+    // Given
+    let native_needing_arguments = "mes;";
+    let not_natives = r#"
+    Zeny;
+    my_func;
+    unknown_func;
+    function my_func {
+        return;
+    }
+    "#;
+    // When
+    let native_result = compile_script(native_needing_arguments, compiler::DebugFlag::None.value());
+    let not_natives_result = compile_script(not_natives, compiler::DebugFlag::None.value());
+    // Then
+    assert_eq!(true, native_result.err().unwrap()[0].message().starts_with("Wrong arguments: mes accept at least 1 argument(s)"));
+    assert_eq!(true, not_natives_result.is_ok());
+}

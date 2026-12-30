@@ -1439,6 +1439,13 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
 
     fn visit_expressionStatement(&mut self, ctx: &ExpressionStatementContext<'input>) {
         self.type_checker.reset_state();
+        if let Some(expression) = ctx.conditionalExpression() {
+            let name = expression.get_text();
+            if self.native_functions.iter().any(|native| native.name == name) { // Command without parentheses nor arguments, e.g: close3;
+                self.visit_functionCall(expression.as_ref(), None, &name, None);
+                return;
+            }
+        }
         self.visit_children(ctx);
     }
 
