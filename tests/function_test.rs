@@ -431,3 +431,29 @@ fn getarg_with_a_function_call_as_default() {
     assert_eq!(7, events.lock().unwrap().get("a").unwrap().value.number_value().unwrap().clone());
     assert_eq!(5, events.lock().unwrap().get("b").unwrap().value.number_value().unwrap().clone());
 }
+
+#[test]
+fn global_function_declared_after_a_script() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    let classes = crate::common::compile(r#"
+    - script Caller -1,{
+        vm_dump_var("a", F_Double(21));
+    }
+    function script F_Double {
+        function twice {
+            return getarg(0) * 2;
+        }
+        return twice(getarg(0));
+    }
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    let (class_reference, instance_reference) = Vm::create_instance(vm.clone(), "Caller".to_string(), Box::new(&vm_hook), vec![]).unwrap();
+    Vm::run_main_function(vm, class_reference, instance_reference, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(42, events.lock().unwrap().get("a").unwrap().value.number_value().unwrap().clone());
+}

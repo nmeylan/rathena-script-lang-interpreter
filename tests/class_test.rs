@@ -354,3 +354,25 @@ fn getvariableofnpc_when_npc_exist() {
     assert_eq!(String::from("hello"), events.lock().unwrap().get("array1").unwrap().value.string_value().unwrap().clone());
     assert_eq!(String::from("world"), events.lock().unwrap().get("array2").unwrap().value.string_value().unwrap().clone());
 }
+
+#[test]
+fn second_class_with_the_same_name_is_an_error() {
+    // Given
+    let script = r#"
+    - script Guide -1,{
+        .@a = 1;
+    }
+    - script Guide -1,{
+        .@b = 2;
+    }
+    - script Kafra -1,{
+        vm_dump_var("c", .@c);
+    }
+    "#;
+    // When
+    let result = compile(script, compiler::DebugFlag::None.value());
+    // Then
+    let mut messages = result.err().unwrap().iter().map(|e| e.message.clone()).collect::<Vec<String>>();
+    messages.sort();
+    assert_eq!(vec!["Class Guide is already defined in file \"_MainScript\" at line \"l2\"".to_string(), "Variable \".@c\" is undefined.".to_string()], messages);
+}

@@ -35,3 +35,21 @@ fn file_that_is_not_utf8_is_read_as_korean() {
     // Then
     assert_eq!(String::from("안녕"), events.lock().unwrap().get("a").unwrap().value.string_value().unwrap().clone());
 }
+
+#[test]
+fn global_function_in_error_does_not_reject_the_others() {
+    // Given
+    let path = write_script_file("global_function_in_error.txt", br#"function	script	F_Good	{
+    return 1;
+}
+function	script	F_Bad	{
+    return .@undefined;
+}
+"#);
+    // When
+    let (_, classes, errors) = scripts_compiler::compile(vec![path.to_str().unwrap().to_string()], "native_functions_list.txt", 0);
+    // Then
+    assert_eq!(vec!["F_Bad"], errors.keys().collect::<Vec<&String>>());
+    let global_class = classes.iter().find(|class| class.name == "_Global").unwrap();
+    assert_eq!(vec!["F_Good".to_string()], global_class.functions().iter().map(|function| function.name.clone()).collect::<Vec<String>>());
+}

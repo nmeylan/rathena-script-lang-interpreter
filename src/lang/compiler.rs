@@ -247,10 +247,10 @@ impl Compiler {
     fn check_called_function_are_defined(compiler: &Compiler, class: &ClassFile) {
         for rc in class.called_functions().iter() {
             let rc = rc.clone();
-            let (function_name, compilation_error_details) = rc.borrow();
+            let (function_name, compilation_error_details, error_key) = rc.borrow();
             if !class.functions().iter().map(|func| func.name.clone()).any(|f| &f == function_name) && !compiler.classes[0].functions.borrow().iter().map(|func| func.name.clone()).any(|f| &f == function_name) {
-                compiler.register_error_with_details_class(class, UndefinedFunction, compilation_error_details.clone(),
-                                                           format!("Function \"{}\" is not defined", function_name))
+                compiler.register_error_with_details(error_key, UndefinedFunction, compilation_error_details.clone(),
+                                                     format!("Function \"{}\" is not defined", function_name))
             }
         }
     }
@@ -325,9 +325,10 @@ impl Compiler {
                     function.chunk.set_op_code_at(*index, OpCode::Goto(label.first_op_code_index));
                 }
             } else {
+                let error_key = if class.name == "_Global" { &function.name } else { &class.name };
                 for (_, compilation_detail) in indices {
-                    compiler.register_error_with_details_class(class, UndefinedLabel, compilation_detail.clone(),
-                                                               format!("Undefined label \"{}\"", label_name))
+                    compiler.register_error_with_details(error_key, UndefinedLabel, compilation_detail.clone(),
+                                                         format!("Undefined label \"{}\"", label_name))
                 }
             }
         }
@@ -343,6 +344,11 @@ impl Compiler {
 
     fn current_class(&self) -> &ClassFile {
         self.classes.get(self.state.current_declared_class).as_ref().unwrap()
+    }
+
+    // The errors of a global function go under its name: under "_Global" they would reject all the global functions
+    fn error_key(&self) -> String {
+        if self.state.current_declared_class == 0 { self.current_declared_function().name.clone() } else { self.current_class().name.clone() }
     }
 
     fn current_chunk(&self) -> Rc<Chunk> {
@@ -373,7 +379,7 @@ impl Compiler {
             message,
             details: self.compilation_details_from_context(node),
         };
-        self.insert_error(&self.current_class().name, error);
+        self.insert_error(&self.error_key(), error);
     }
 
     fn update_loop_jump_indices(&self, block_state: &BlockState, next_pass_index: usize, end_index: usize) {
@@ -385,13 +391,49 @@ impl Compiler {
         });
     }
 
-    fn register_error_with_details_class(&self, class: &ClassFile, error_type: CompilationErrorType, details: CompilationDetail, message: String) {
+    fn register_error_with_details(&self, error_key: &str, error_type: CompilationErrorType, details: CompilationDetail, message: String) {
         let error = CompilationError {
             error_type,
             message,
             details,
         };
-        self.insert_error(&class.name, error);
+        self.insert_error(error_key, error);
+    }
+
+    // A global function is compiled in the global class, wherever it is in the file
+    fn compile_global_function(&mut self, name: String, details: CompilationDetail, body: &CompoundStatementContext) {
+        let enclosing_class = mem::replace(&mut self.state.current_declared_class, 0);
+        self.compile_function(name, details, body);
+        self.state.current_declared_class = enclosing_class;
+    }
+
+    fn compile_class(&mut self, name: String, details: CompilationDetail, body: &CompoundStatementContext) {
+        if let Some(class) = self.classes.iter().find(|c| c.name == name) {
+            self.register_error_with_details(&name, CompilationErrorType::ClassAlreadyDefined, details, format!("Class {} is already defined in file \"{}\" at line \"l{}\"", name, class.defined_in_file_name, class.defined_at_line));
+            return;
+        }
+        self.classes.push(ClassFile::new_with_main_function(name, self.file_name.to_string(), details.start_line));
+        self.state.current_declared_class = self.classes.len() - 1;
+        self.visit_compoundStatement(body);
+    }
+
+    fn compile_function(&mut self, name: String, details: CompilationDetail, body: &CompoundStatementContext) {
+        // the name itself, not error_key(): the function is not declared yet
+        let error_key = if self.state.current_declared_class == 0 { name.clone() } else { self.current_class().name.clone() };
+        if self.visible_functions().contains(&name) {
+            self.register_error_with_details(&error_key, FunctionAlreadyDefined, details, format!("A function with name \"{}\" already exists.", name));
+            return;
+        }
+        if self.native_functions.iter().any(|native| native.name == name) {
+            self.register_error_with_details(&error_key, NativeAlreadyDefined, details, format!("A native function with name \"{}\" already exists.", name));
+            return;
+        }
+        let enclosing_function_index = self.current_class().state.as_ref().unwrap().current_declared_function_index();
+        self.add_function_to_current_class(FunctionDefinition::new(name));
+        self.visit_compoundStatement(body);
+        // TODO: it won't work for all cases, to refactor
+        self.current_declared_function().set_returned_type(self.type_checker.drop_current_type(body));
+        self.current_class().set_current_declared_function_index(enclosing_function_index);
     }
 
     fn parse_and_visit(&mut self, script: &str) {
@@ -782,7 +824,7 @@ impl Compiler {
                 function_or_native_name = format!("_{}", function_or_native_name);
             }
             self.type_checker.remove_type(argument_count);
-            self.current_class().add_called_function((function_or_native_name.clone(), self.compilation_details_from_context(node)));
+            self.current_class().add_called_function((function_or_native_name.clone(), self.compilation_details_from_context(node), self.error_key()));
             if let Some(returned_type) = self.function_returned_type(&function_or_native_name) {
                 self.type_checker.add_current_assigment_type(returned_type, node);
             }
@@ -1642,24 +1684,12 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
         }
         let function_name = &ctx.Identifier().unwrap().symbol.text;
         let function_name = function_name.clone().to_string();
-        if self.visible_functions().contains(&function_name) {
-            self.register_error(FunctionAlreadyDefined, ctx, format!("A function with name \"{}\" already exists.", function_name));
-            return;
-        }
-        if self.native_functions.iter().any(|native| native.name == function_name) {
-            self.register_error(NativeAlreadyDefined, ctx, format!("A native function with name \"{}\" already exists.", function_name));
-            return;
-        }
-        let function = FunctionDefinition::new(function_name);
+        let details = self.compilation_details_from_context(ctx);
         if ctx.Script().is_some() {
-            self.classes[0].add_function(function); // Add global function
+            self.compile_global_function(function_name, details, ctx.compoundStatement().as_ref().unwrap());
         } else {
-            self.add_function_to_current_class(function);
+            self.compile_function(function_name, details, ctx.compoundStatement().as_ref().unwrap());
         }
-        self.visit_children(ctx);
-        // TODO: it won't work for all cases, to refactor
-        self.current_declared_function().set_returned_type(self.type_checker.drop_current_type(ctx));
-        self.current_class().set_current_declared_function_index(0);
     }
 
     fn visit_scriptInitialization(&mut self, ctx: &ScriptInitializationContext<'input>) {
@@ -1667,14 +1697,8 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
         for child in ctx.scriptName().as_ref().unwrap().get_children() {
             name = format!("{}{}", name, child.get_text());
         }
-        if let Some(class) = self.classes.iter().find(|c| c.name == name) {
-            self.register_error(CompilationErrorType::ClassAlreadyDefined, ctx, format!("Class {} is already defined in file \"{}\" at line \"l{}\"", name, class.defined_in_file_name, class.defined_at_line));
-        } else {
-            let detail = self.compilation_details_from_context(ctx);
-            self.classes.push(ClassFile::new_with_main_function(name, self.file_name.to_string(), detail.start_line));
-        }
-        self.state.current_declared_class += 1;
-        self.visit_compoundStatement(ctx.compoundStatement().as_ref().unwrap());
+        let details = self.compilation_details_from_context(ctx);
+        self.compile_class(name, details, ctx.compoundStatement().as_ref().unwrap());
     }
 
     fn visit_variable(&mut self, ctx: &VariableContext<'input>) {

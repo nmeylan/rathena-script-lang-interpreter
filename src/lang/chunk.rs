@@ -29,7 +29,7 @@ pub struct ClassFile {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ClassFileState {
     pub(crate) current_declared_function_index: RefCell<usize>,
-    pub(crate) called_functions: RefCell<Vec<Rc<(String, CompilationDetail)>>>,
+    pub(crate) called_functions: RefCell<Vec<Rc<(String, CompilationDetail, String)>>>,
 }
 
 impl Default for ClassFileState {
@@ -86,14 +86,14 @@ impl ClassFile {
     pub fn set_current_declared_function_index(&self, index: usize) {
         *self.state.as_ref().unwrap().current_declared_function_index.borrow_mut() = index;
     }
-    pub fn add_called_function(&self, called_function: (String, CompilationDetail)) {
+    pub fn add_called_function(&self, called_function: (String, CompilationDetail, String)) {
         self.state.as_ref().unwrap().called_functions.borrow_mut().push(Rc::new(called_function));
     }
     pub fn functions(&self) -> Vec<Rc<FunctionDefinition>> {
         self.functions.borrow().iter().cloned().collect::<Vec<Rc<FunctionDefinition>>>()
     }
-    pub fn called_functions(&self) -> Vec<Rc<(String, CompilationDetail)>> {
-        self.state.as_ref().unwrap().called_functions.borrow().iter().cloned().collect::<Vec<Rc<(String, CompilationDetail)>>>()
+    pub fn called_functions(&self) -> Vec<Rc<(String, CompilationDetail, String)>> {
+        self.state.as_ref().unwrap().called_functions.borrow().iter().cloned().collect::<Vec<Rc<(String, CompilationDetail, String)>>>()
     }
     pub fn current_declared_function(&self) -> Rc<FunctionDefinition> {
         let i = self.state.as_ref().unwrap().current_declared_function_index();
