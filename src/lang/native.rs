@@ -401,6 +401,9 @@ fn getvariableofnpc(thread: &Thread, instance: &Option<Arc<Instance>>, call_fram
     let variable_from_string = Variable::from_string(variable_identifier);
     let variable_reference = Vm::calculate_hash(&variable_from_string);
     let class_name = arguments[1].string_value().map_err(|err| thread.new_runtime_from_temporary(err, "getvariableofnpc second argument should be NPC name"))?;
+    if !thread.vm.contains_class(class_name) {
+        return Err(thread.new_runtime_error(format!("getvariableofnpc can't find NPC {}", class_name)));
+    }
     let class = thread.vm.get_class(class_name);
     let variable = class.get_variable(variable_reference);
     // A variable that no line of the NPC assigns gives "" or 0. Another scope than "." keeps its error

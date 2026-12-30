@@ -356,6 +356,24 @@ fn getvariableofnpc_when_npc_exist() {
 }
 
 #[test]
+fn getvariableofnpc_of_an_unknown_npc_is_a_runtime_error() {
+    // Given
+    let classes = compile(r#"
+    - script Reader -1, {
+        vm_dump_var("value", getvariableofnpc(.value, "Unknown"));
+    }
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    let vm_hook = VmHook::new(Box::new(|_| {}));
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    let (class_reference, instance_reference) = Vm::create_instance(vm.clone(), "Reader".to_string(), Box::new(&vm_hook), vec![]).unwrap();
+    // When
+    let runtime_error = Vm::run_main_function(vm, class_reference, instance_reference, Box::new(&vm_hook), vec![]).err().unwrap();
+    // Then
+    assert_eq!("getvariableofnpc can't find NPC Unknown", runtime_error.message);
+}
+
+#[test]
 fn second_class_with_the_same_name_is_an_error() {
     // Given
     let script = r#"
