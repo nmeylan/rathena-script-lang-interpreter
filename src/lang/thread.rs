@@ -400,11 +400,8 @@ impl<'constant> Thread<'constant> {
                     if depth > 0 {
                         return Ok(CallFrameBreak::Goto(*index));
                     } else {
-                        op_index = if *index > 0 {
-                            *index - 1
-                        } else {
-                            *index
-                        }
+                        op_index = *index;
+                        continue;
                     }
                 }
                 OpCode::CallNative { argument_count, reference } => {
@@ -488,7 +485,11 @@ impl<'constant> Thread<'constant> {
                             if depth > 0 {
                                 return Ok(CallFrameBreak::Goto(index));
                             }
-                            op_index = index - 1
+                            if call_frame.name != MAIN_FUNCTION {
+                                return Err(self.new_runtime_error(format!("\"goto\" can't leave a function called from \"{}\"", call_frame.name)));
+                            }
+                            op_index = index;
+                            continue;
                         }
                         CallFrameBreak::End => {
                             return Ok(CallFrameBreak::End);

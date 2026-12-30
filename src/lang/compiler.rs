@@ -26,7 +26,6 @@ use crate::lang::chunk::OpCode::{*};
 use crate::lang::chunk::OpCode::{Add, CallFunction, CallNative, LoadConstant, LoadLocal, StoreInstance, StoreLocal};
 use crate::lang::error::{CompilationError, CompilationErrorType};
 use crate::lang::error::CompilationErrorType::{FunctionAlreadyDefined, LabelNotInMain, NativeAlreadyDefined, NativeArgumentCount, Type, UndefinedFunction, UndefinedLabel};
-use crate::lang::noop_hasher::NoopHasher;
 use crate::lang::type_checker::TypeChecker;
 use crate::lang::value::{*};
 use crate::lang::vm::{NATIVE_FUNCTIONS, NativeFunction, Vm};
@@ -254,11 +253,11 @@ impl Compiler {
 
     pub fn end_compilation(&mut self) -> (Vec<ClassFile>, HashMap<String, Vec<CompilationError>>) {
         for class in self.classes.iter() {
-            Self::add_hook_functions(class);
-            Self::check_called_function_are_defined(self, class);
             for function in class.functions().iter() {
                 Self::update_goto_jump_index(self, class, function.as_ref());
             }
+            Self::add_hook_functions(class);
+            Self::check_called_function_are_defined(self, class);
         }
 
         (mem::take(&mut self.classes), mem::take(&mut self.errors.take()))
@@ -272,11 +271,11 @@ impl Compiler {
         }
 
         for class in compiler.classes.iter() {
-            Self::add_hook_functions(class);
-            Self::check_called_function_are_defined(&compiler, class);
             for function in class.functions().iter() {
                 Self::update_goto_jump_index(&compiler, class, function.as_ref());
             }
+            Self::add_hook_functions(class);
+            Self::check_called_function_are_defined(&compiler, class);
         }
 
         if compiler.errors.borrow().is_empty() {
@@ -308,56 +307,8 @@ impl Compiler {
         let main_function: &FunctionDefinition = functions.get(0).unwrap().borrow();
         for hook_label in main_function.declared_labels().iter().filter(|label| HOOK_LABEL.contains(&label.name.as_str())
             || main_function.callsub_contains(&label.name)) {
-            let mut function_definition = FunctionDefinition::new(format!("_{}", hook_label.name.clone()));
-            let mut chunk = Chunk::default();
-            let mut declared_local_variable_references: HashMap<u64, Variable, NoopHasher> = Default::default();
-            let start_index = hook_label.first_op_code_index;
-            let mut index = hook_label.first_op_code_index;
-            let mut condition_depth = 0;
-            let mut end_if_indexes: Vec<usize> = vec![];
-            loop {
-                if index >= main_function.chunk.op_codes.borrow().len() { break; }
-                let op_code = main_function.chunk.op_codes.borrow()[index].clone();
-                let compilation_details = main_function.chunk.compilation_details.borrow()[index].clone();
-                if let StoreLocal(reference) = op_code {
-                    if let Some(variable) = main_function.chunk.locals.borrow().get(&reference) {
-                        declared_local_variable_references.insert(reference, variable.clone());
-                    }
-                }
-                // Update OpCode jump index
-                match op_code {
-                    Jump(i) => chunk.emit_op_code(OpCode::Jump(i - start_index), compilation_details),
-                    OpCode::If(i) => chunk.emit_op_code(OpCode::If(i - start_index), compilation_details),
-                    _ => chunk.emit_op_code(op_code.clone(), compilation_details),
-                };
-                // To know if we are inside a if or not
-                match op_code {
-                    OpCode::If(i) => {
-                        if matches!(main_function.chunk.op_codes.borrow().get(i), Some(OpCode::Else)) {
-                            if let OpCode::Jump(j) = main_function.chunk.op_codes.borrow()[i - 1].clone() {
-                                end_if_indexes.push(j);
-                            }
-                        } else {
-                            end_if_indexes.push(i);
-                        }
-                        condition_depth += 1;
-                    }
-                    _ => {}
-                };
-                if let Some(if_index) = end_if_indexes.last() {
-                    if *if_index <= index {
-                        condition_depth -= 1;
-                        end_if_indexes.pop();
-                    }
-                }
-                if condition_depth == 0 && mem::discriminant(&op_code) == mem::discriminant(&OpCode::End) {
-                    break;
-                }
-                index += 1;
-            }
-            chunk.locals = RefCell::new(declared_local_variable_references);
-            function_definition.chunk = Rc::new(chunk);
-            class.add_function(function_definition);
+            let chunk = main_function.chunk.chunk_from(hook_label.first_op_code_index);
+            class.add_function(FunctionDefinition::new_with_chunk(format!("_{}", hook_label.name), chunk));
         }
     }
 
@@ -366,8 +317,11 @@ impl Compiler {
         for (label_name, indices) in label_gotos_op_code.iter() {
             let maybe_label = class.get_label(label_name);
             if let Some(label) = maybe_label {
+                let is_main_function = class.functions()[0].as_ref() == function;
+                // Goto leaves a function to go back to the main function
+                let op_code = if is_main_function { OpCode::Jump(label.first_op_code_index) } else { OpCode::Goto(label.first_op_code_index) };
                 for (index, _) in indices {
-                    function.chunk.set_op_code_at(*index, OpCode::Goto(label.first_op_code_index));
+                    function.chunk.set_op_code_at(*index, op_code.clone());
                 }
             } else {
                 let error_key = if class.name == "_Global" { &function.name } else { &class.name };
@@ -1024,12 +978,12 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
                         self.goto(menu_label.Identifier().as_ref().unwrap().symbol.text.to_string(), menu_label.as_ref());
                     } else {
                         // meaning that Label is "-"
-                        goto_op_code_indicies_to_update.push(self.current_chunk().emit_op_code(OpCode::Goto(0), self.compilation_details_from_context(menu_label.as_ref())));
+                        goto_op_code_indicies_to_update.push(self.current_chunk().emit_op_code(OpCode::Jump(0), self.compilation_details_from_context(menu_label.as_ref())));
                     }
                 }
             }
             for i in goto_op_code_indicies_to_update.iter() {
-                self.current_chunk().set_op_code_at(*i, OpCode::Goto(self.current_chunk().last_op_code_index() + 1));
+                self.current_chunk().set_op_code_at(*i, OpCode::Jump(self.current_chunk().last_op_code_index() + 1));
             }
             return;
         }

@@ -1,6 +1,6 @@
 use std::borrow::Borrow;
 use std::cell::{RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::{Display, Formatter};
 use std::hash::{Hash, Hasher};
 use std::mem;
@@ -332,6 +332,47 @@ impl Chunk {
         self.op_codes.borrow_mut().push(op_code);
         self.compilation_details.borrow_mut().push(compilation_details);
         self.last_op_code_index()
+    }
+
+    // Chunk with the op codes that can run from the given index, in the same order.
+    // Goto can go to op codes placed before this index: then the first op code jumps to it.
+    pub fn chunk_from(&self, start_index: usize) -> Chunk {
+        let op_codes = self.op_codes.borrow();
+        let compilation_details = self.compilation_details.borrow();
+        let mut indices = BTreeSet::new();
+        let mut indices_to_visit = vec![start_index];
+        while let Some(index) = indices_to_visit.pop() {
+            if index >= op_codes.len() || !indices.insert(index) { continue; }
+            match op_codes[index] {
+                OpCode::Jump(jump_to_index) => indices_to_visit.push(jump_to_index),
+                OpCode::If(jump_to_index) => indices_to_visit.extend([jump_to_index, index + 1]),
+                OpCode::End | OpCode::Return(_) => {}
+                _ => indices_to_visit.push(index + 1),
+            }
+        }
+        let indices = indices.into_iter().collect::<Vec<usize>>();
+        let starts_with_jump = indices.first().is_some_and(|index| *index < start_index);
+        let new_index = |index: usize| indices.partition_point(|i| *i < index) + usize::from(starts_with_jump);
+        let chunk = Chunk::default();
+        if starts_with_jump {
+            chunk.emit_op_code(OpCode::Jump(new_index(start_index)), compilation_details[start_index].clone());
+        }
+        let locals = self.locals.borrow();
+        for index in indices.iter() {
+            let op_code = match op_codes[*index] {
+                OpCode::Jump(jump_to_index) => OpCode::Jump(new_index(jump_to_index)),
+                OpCode::If(jump_to_index) => OpCode::If(new_index(jump_to_index)),
+                OpCode::StoreLocal(reference) => {
+                    if let Some(variable) = locals.get(&reference) {
+                        chunk.locals.borrow_mut().insert(reference, variable.clone());
+                    }
+                    OpCode::StoreLocal(reference)
+                }
+                ref op_code => op_code.clone(),
+            };
+            chunk.emit_op_code(op_code, compilation_details[*index].clone());
+        }
+        chunk
     }
 
     pub fn add_constant(&self, constant: Constant) -> u64 {

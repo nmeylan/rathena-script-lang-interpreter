@@ -249,3 +249,149 @@ fn hook_label_ending_with_an_if_without_end() {
     assert_eq!(1, events.lock().unwrap().get("init").unwrap().value.number_value().unwrap().clone());
     assert_eq!(true, events.lock().unwrap().get("main").is_none());
 }
+
+#[test]
+fn goto_inside_a_hook_label() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let classes = compile(r#"
+    - script My class -1, {
+        end;
+        L_Above:
+            vm_dump_var("above", 1);
+            end;
+        OnInit:
+            .@i = 0;
+        L_Loop:
+            .@i++;
+            if (.@i < 3) goto L_Loop;
+            vm_dump_var("i", .@i);
+            goto L_Above;
+    }
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm, classes, Box::new(&vm_hook));
+    // Then
+    assert_eq!(3, events.lock().unwrap().get("i").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(1, events.lock().unwrap().get("above").unwrap().value.number_value().unwrap().clone());
+}
+
+#[test]
+fn goto_inside_a_callsub_label() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let classes = compile_script(r#"
+    callsub L_Sub, 5;
+    vm_dump_var("back", 1);
+    end;
+    L_Sub:
+        .@n = 0;
+        goto L_Forward;
+    L_Backward:
+        vm_dump_var("arg", getarg(0));
+        vm_dump_var("n", .@n);
+        return;
+    L_Forward:
+        .@n = 1;
+        goto L_Backward;
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(5, events.lock().unwrap().get("arg").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(1, events.lock().unwrap().get("n").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(1, events.lock().unwrap().get("back").unwrap().value.number_value().unwrap().clone());
+}
+
+#[test]
+fn switch_default_inside_a_callsub_label() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let classes = compile_script(r#"
+    callsub L_Sub, 7;
+    vm_dump_var("back", 1);
+    end;
+    L_Sub:
+        switch (getarg(0)) {
+        case 1:
+            vm_dump_var("one", 1);
+            end;
+        default:
+            vm_dump_var("default", 1);
+        }
+        return;
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(1, events.lock().unwrap().get("default").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(true, events.lock().unwrap().get("one").is_none());
+    assert_eq!(1, events.lock().unwrap().get("back").unwrap().value.number_value().unwrap().clone());
+}
+
+#[test]
+fn goto_to_a_label_at_the_start_of_the_script() {
+    // Given
+    let passes = Arc::new(Mutex::new(Vec::<i32>::new()));
+    let classes = compile(r#"
+    - script My class -1, {
+        L_Start:
+            .n += 1;
+            vm_dump_var("n", .n);
+            if (.n == 1) goto L_Start;
+            if (.n == 2) go_start();
+            end;
+        function go_start {
+            goto L_Start;
+        }
+        OnInit:
+            .n = 0;
+            end;
+    }
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let passes_clone = passes.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { passes_clone.lock().unwrap().push(e.value.number_value().unwrap()); }));
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    let (class_reference, instance_reference) = Vm::create_instance(vm.clone(), "Myclass".to_string(), Box::new(&vm_hook), vec![]).unwrap();
+    Vm::run_main_function(vm, class_reference, instance_reference, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(vec![1, 2, 3], *passes.lock().unwrap());
+}
+
+#[test]
+fn goto_in_a_function_called_by_a_hook_label_is_a_runtime_error() {
+    // Given
+    let classes = compile(r#"
+    - script My class -1, {
+        end;
+        L_Target:
+            end;
+        function go {
+            goto L_Target;
+        }
+        OnInstanceInit:
+            go();
+            end;
+    }
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    let vm_hook = VmHook::new( Box::new(|_e| {}));
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    // When
+    let result = Vm::create_instance(vm, "Myclass".to_string(), Box::new(&vm_hook), vec![]);
+    // Then
+    assert!(result.unwrap_err().message.contains("\"goto\" can't leave a function called from \"_OnInstanceInit\""));
+}
