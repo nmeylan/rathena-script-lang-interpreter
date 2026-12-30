@@ -285,10 +285,14 @@ impl Default for Chunk {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct BlockState {
+    // true for for/while/do-while, false for switch
+    pub is_loop: bool,
     // Switch/Loop: store all "break" op_code indices, in order to update jump index to complete switch/for/while/do-while statements
     pub break_op_code_indices: RefCell<Vec<usize>>,
+    // Loop: store all "continue" op_code indices, in order to update jump index to the next pass of the loop
+    pub continue_op_code_indices: RefCell<Vec<usize>>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -296,14 +300,6 @@ pub struct ChunkState {
     pub local_setd: HashSet<u64>,
     pub dynamically_defined_variable: HashSet<u64>,
     pub undefined_variables: HashSet<u64>,
-}
-
-impl Default for BlockState {
-    fn default() -> Self {
-        Self {
-            break_op_code_indices: RefCell::new(vec![]),
-        }
-    }
 }
 
 impl Chunk {
@@ -374,9 +370,9 @@ impl Chunk {
         mem::take(&mut self.label_gotos_op_code_indices.borrow_mut())
     }
 
-    pub fn add_new_block_state(&self) -> usize {
+    pub fn add_new_block_state(&self, is_loop: bool) -> usize {
         *self.current_block_state.borrow_mut() = self.block_states.borrow().len();
-        self.block_states.borrow_mut().push(Default::default());
+        self.block_states.borrow_mut().push(BlockState { is_loop, ..Default::default() });
         *self.current_block_state.borrow()
     }
 
@@ -385,10 +381,16 @@ impl Chunk {
         state
     }
 
-    pub fn push_block_break_index(&self, index: usize) {
-        let block_state_ref_mut = self.block_states.borrow_mut();
-        let block_state = block_state_ref_mut.last().unwrap();
-        block_state.break_op_code_indices.borrow_mut().push(index);
+    // Return false when there is no switch nor loop to leave
+    pub fn push_block_break_index(&self, index: usize) -> bool {
+        let block_states = self.block_states.borrow();
+        block_states.last().map(|block_state| block_state.break_op_code_indices.borrow_mut().push(index)).is_some()
+    }
+
+    // Return false when there is no loop to continue. A switch is ignored
+    pub fn push_block_continue_index(&self, index: usize) -> bool {
+        let block_states = self.block_states.borrow();
+        block_states.iter().rev().find(|block_state| block_state.is_loop).map(|block_state| block_state.continue_op_code_indices.borrow_mut().push(index)).is_some()
     }
 
     pub fn local_setd_len(&self) -> usize {

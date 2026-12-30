@@ -20,7 +20,7 @@ use antlr_rust::token::Token;
 use antlr_rust::tree::{ParseTree, ParseTreeVisitor, Tree};
 use serde::{Deserialize, Serialize};
 
-use crate::lang::chunk::{Chunk, ClassFile, FunctionDefinition, Label, NumericOperation, OpCode, Relational};
+use crate::lang::chunk::{BlockState, Chunk, ClassFile, FunctionDefinition, Label, NumericOperation, OpCode, Relational};
 use crate::lang::chunk::OpCode::{*};
 use crate::lang::chunk::OpCode::{Add, CallFunction, CallNative, LoadConstant, LoadLocal, StoreInstance, StoreLocal};
 use crate::lang::error::{CompilationError, CompilationErrorType};
@@ -374,6 +374,15 @@ impl Compiler {
             details: self.compilation_details_from_context(node),
         };
         self.insert_error(&self.current_class().name, error);
+    }
+
+    fn update_loop_jump_indices(&self, block_state: &BlockState, next_pass_index: usize, end_index: usize) {
+        block_state.continue_op_code_indices.borrow().iter().for_each(|index| {
+            self.current_chunk().set_op_code_at(*index, OpCode::Jump(next_pass_index));
+        });
+        block_state.break_op_code_indices.borrow().iter().for_each(|index| {
+            self.current_chunk().set_op_code_at(*index, OpCode::Jump(end_index));
+        });
     }
 
     fn register_error_with_details_class(&self, class: &ClassFile, error_type: CompilationErrorType, details: CompilationDetail, message: String) {
@@ -1321,7 +1330,7 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
     }
 
     fn visit_switchStatement(&mut self, ctx: &SwitchStatementContext<'input>) {
-        self.current_chunk().add_new_block_state();
+        self.current_chunk().add_new_block_state(false);
         self.visit_conditionalExpression(ctx.conditionalExpression().as_ref().unwrap());
         let switch_expression_index = self.current_chunk().last_op_code_index();
         let switch_block = ctx.switchBlock();
@@ -1393,7 +1402,7 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
                     self.current_chunk().set_op_code_at(if_op_code_indices_to_update[i], OpCode::If(default_index));
                 } else {
                     // Last if to be updated to jump to end of switch
-                    self.current_chunk().set_op_code_at(if_op_code_indices_to_update[i], OpCode::If(end_of_switch_op_code));
+                    self.current_chunk().set_op_code_at(if_op_code_indices_to_update[i], OpCode::If(end_of_switch_op_code + 1));
                 }
                 break;
             }
@@ -1417,42 +1426,44 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
             let option = ctx.forCondition();
             let for_condition = option.as_ref().unwrap();
             self.visit_forDeclaration(for_condition.forDeclaration().as_ref().unwrap());
-            let for_expression_index = self.current_chunk().last_op_code_index();
+            let for_expression_index = self.current_chunk().next_op_code_index();
             let mut for_if_index = 0;
             if for_condition.forStopExpression().is_some() {
                 self.visit_forStopExpression(for_condition.forStopExpression().as_ref().unwrap());
                 for_if_index = self.current_chunk().emit_op_code(OpCode::If(0), self.compilation_details_from_context(ctx));
             }
 
-            self.current_chunk().add_new_block_state();
+            self.current_chunk().add_new_block_state(true);
             self.visit_statement(ctx.statement().as_ref().unwrap());
 
+            let for_next_pass_index = self.current_chunk().next_op_code_index();
             if for_condition.forExpression().is_some() {
                 self.visit_forExpression(for_condition.forExpression().as_ref().unwrap());
             }
             let block_state = self.current_chunk().drop_block_state();
-            let for_statement_end = self.current_chunk().emit_op_code(OpCode::Jump(for_expression_index + 1), self.compilation_details_from_context(ctx));
+            let for_statement_end = self.current_chunk().emit_op_code(OpCode::Jump(for_expression_index), self.compilation_details_from_context(ctx));
             if for_condition.forStopExpression().is_some() {
                 self.current_chunk().set_op_code_at(for_if_index, OpCode::If(for_statement_end + 1));
             }
-            block_state.break_op_code_indices.borrow().iter().for_each(|index| {
-                self.current_chunk().set_op_code_at(*index, OpCode::Jump(for_statement_end + 1));
-            });
+            self.update_loop_jump_indices(&block_state, for_next_pass_index, for_statement_end + 1);
         } else if ctx.While().is_some() {
             let do_jump_index = if ctx.Do().is_some() {
                 Some(self.current_chunk().emit_op_code(OpCode::Jump(0), self.compilation_details_from_context(ctx)))
             } else {
                 None
             };
-            let while_start_index = self.current_chunk().last_op_code_index();
+            let while_start_index = self.current_chunk().next_op_code_index();
             self.visit_conditionalExpression(ctx.conditionalExpression().as_ref().unwrap());
             let while_if_index = self.current_chunk().emit_op_code(OpCode::If(0), self.compilation_details_from_context(ctx));
             if let Some(do_jump_index) = do_jump_index {
                 self.current_chunk().set_op_code_at(do_jump_index, OpCode::Jump(self.current_chunk().last_op_code_index() + 1));
             }
+            self.current_chunk().add_new_block_state(true);
             self.visit_statement(ctx.statement().as_ref().unwrap());
-            let while_statement_end = self.current_chunk().emit_op_code(OpCode::Jump(while_start_index + 1), self.compilation_details_from_context(ctx));
+            let block_state = self.current_chunk().drop_block_state();
+            let while_statement_end = self.current_chunk().emit_op_code(OpCode::Jump(while_start_index), self.compilation_details_from_context(ctx));
             self.current_chunk().set_op_code_at(while_if_index, OpCode::If(while_statement_end + 1));
+            self.update_loop_jump_indices(&block_state, while_start_index, while_statement_end + 1);
         } else {
             self.visit_children(ctx)
         }
@@ -1464,8 +1475,19 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
             let not_empty_return = ctx.conditionalExpression().is_some();
             self.current_chunk().emit_op_code(OpCode::Return(not_empty_return), self.compilation_details_from_context(ctx));
         } else if ctx.Break().is_some() {
-            let index = self.current_chunk().emit_op_code(OpCode::Jump(0), self.compilation_details_from_context(ctx));
-            self.current_chunk().push_block_break_index(index);
+            let index = self.current_chunk().next_op_code_index();
+            if self.current_chunk().push_block_break_index(index) {
+                self.current_chunk().emit_op_code(OpCode::Jump(0), self.compilation_details_from_context(ctx));
+            } else {
+                self.register_error(CompilationErrorType::Generic, ctx, "\"break\" is only allowed inside a loop or a switch.".to_string());
+            }
+        } else if ctx.get_child(0).as_ref().unwrap().get_text() == "continue" {
+            let index = self.current_chunk().next_op_code_index();
+            if self.current_chunk().push_block_continue_index(index) {
+                self.current_chunk().emit_op_code(OpCode::Jump(0), self.compilation_details_from_context(ctx));
+            } else {
+                self.register_error(CompilationErrorType::Generic, ctx, "\"continue\" is only allowed inside a loop.".to_string());
+            }
         } else if ctx.Goto().is_some() {
             let label = ctx.Identifier().unwrap().symbol.text.clone();
             self.goto(label.to_string(), ctx);

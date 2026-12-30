@@ -403,3 +403,31 @@ fn nested_switch_statement() {
     assert_eq!("four", events.lock().unwrap().get("d").unwrap().value.string_value().unwrap().clone());
     assert_eq!("greater than 4", events.lock().unwrap().get("e").unwrap().value.string_value().unwrap().clone());
 }
+#[test]
+fn switch_without_matching_case_runs_no_case() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let classes = compile_script(r#"
+    .@a = 3;
+    .@b$ = "after switch not reached";
+    switch (.@a) {
+    case 1:
+        .@c$ = "case 1";
+        break;
+    case 2:
+        .@c$ = "case 2";
+        end;
+    }
+    .@b$ = "after switch";
+    vm_dump_locals();
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(String::from("after switch"), events.lock().unwrap().get("b").unwrap().value.string_value().unwrap().clone());
+    assert!(events.lock().unwrap().get("c").is_none());
+}

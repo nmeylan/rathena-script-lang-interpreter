@@ -389,7 +389,8 @@ impl<'constant> Thread<'constant> {
                     self.stack.push(StackEntry::ConstantPoolReference(reference));
                 }
                 OpCode::Jump(jump_to_index) => {
-                    op_index = *jump_to_index - 1;
+                    op_index = *jump_to_index;
+                    continue;
                 }
                 OpCode::Goto(index) => {
                     if depth > 0 {
