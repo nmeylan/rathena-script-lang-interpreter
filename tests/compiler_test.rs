@@ -655,3 +655,14 @@ fn for_increment_ignores_the_types_of_the_loop_body() {
     // Then
     assert_eq!(true, result.is_ok(), "{:?}", result.err());
 }
+
+#[test]
+fn error_ending_on_a_later_line_at_a_smaller_column_is_printed() {
+    // Given
+    let script = "                 .@bbbbbbbbbbbb +=\n 3;\n";
+    // When
+    let result = compile_script(script, compiler::DebugFlag::None.value());
+    // Then
+    assert_eq!(true, result.is_err());
+    assert_eq!("Variable \".@bbbbbbbbbbbb\" is undefined.\n_MainScript 2:17.\nl2\t                 .@bbbbbbbbbbbb +=\n\t                 ^\n", result.as_ref().err().unwrap().get(0).unwrap().message());
+}

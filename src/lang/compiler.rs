@@ -128,7 +128,8 @@ impl Display for CompilationDetail {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "{} {}:{}.", self.file_name, self.start_line, self.start_column).unwrap();
         writeln!(f, "l{}\t{}", self.start_line, self.text).unwrap();
-        writeln!(f, "\t{}{}", " ".repeat(self.start_column), "^".repeat(self.end_column - self.start_column + 1))
+        // An expression on several lines can end at a smaller column
+        writeln!(f, "\t{}{}", " ".repeat(self.start_column), "^".repeat(self.end_column.saturating_sub(self.start_column) + 1))
     }
 }
 
