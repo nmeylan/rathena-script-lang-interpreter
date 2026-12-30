@@ -45,6 +45,15 @@ pub struct Thread<'constant> {
     pub aborted: AtomicBool,
     pub fill_stacktrace: bool,
     pub constants: [ThreadConstant<'constant>; 16],
+    // Owner of the copies of the arrays of a player or an account, as a call frame is for local arrays
+    pub(crate) array_owner_reference: u64,
+}
+
+// The arrays of a player or an account end with the thread, also after an error
+impl Drop for Thread<'_> {
+    fn drop(&mut self) {
+        self.vm.free_arrays(self.array_owner_reference);
+    }
 }
 
 impl<'constant> Thread<'constant> {
@@ -59,6 +68,7 @@ impl<'constant> Thread<'constant> {
             aborted: Default::default(),
             constants: [ThreadConstant::Number(0); 16],
             fill_stacktrace: true,
+            array_owner_reference: fastrand::u64(..),
         }
     }
 
@@ -144,7 +154,7 @@ impl<'constant> Thread<'constant> {
                     let value_from_stack = self.value_from_stack_entry(&variable_name_stack_entry, &call_frame, class, instance)?;
                     let variable_name = value_from_stack.string_value().unwrap();
                     let variable = Variable::from_string(variable_name);
-                    let owner_reference = Vm::calculate_hash(&variable);
+                    let owner_reference = self.global_owner_reference(&variable);
                     self.variable_assign_reference(class, instance, &mut call_frame, &native_method_handler, variable, owner_reference)?;
                 }
                 OpCode::LoadGlobal => {
@@ -152,8 +162,7 @@ impl<'constant> Thread<'constant> {
                     let value_from_stack = self.value_from_stack_entry(&variable_name_stack_entry, &call_frame, class, instance)?;
                     let variable_name = value_from_stack.string_value().unwrap();
                     let variable = Variable::from_string(variable_name);
-                    let owner_reference = Vm::calculate_hash(&variable);
-                    self.load_global(class, instance, &call_frame, &native_method_handler, &variable, owner_reference)?;
+                    self.load_global(class, instance, &call_frame, &native_method_handler, &variable)?;
                 }
                 OpCode::ArrayStore => {
                     let arr_index = self.stack.pop().map_err(|err| self.new_runtime_from_temporary(err.clone(), err.message.as_str()))?;
@@ -552,18 +561,35 @@ impl<'constant> Thread<'constant> {
         Ok(CallFrameBreak::Return(false))
     }
 
-    pub(crate) fn load_global(&self, class: &Class, instance: &mut Option<Arc<Instance>>, call_frame: &CallFrame, native_method_handler: &&dyn NativeMethodHandler, variable: &Variable, owner_reference: u64) -> Result<(), RuntimeError> {
+    // The arrays of the server ($ and $@) are shared by all threads. Each thread has its own copy of the arrays of a player or an account.
+    pub(crate) fn global_owner_reference(&self, variable: &Variable) -> u64 {
+        match variable.scope {
+            Scope::Server | Scope::ServerTemporary => Vm::calculate_hash(variable),
+            _ => self.array_owner_reference,
+        }
+    }
+
+    pub(crate) fn load_global(&self, class: &Class, instance: &mut Option<Arc<Instance>>, call_frame: &CallFrame, native_method_handler: &&dyn NativeMethodHandler, variable: &Variable) -> Result<(), RuntimeError> {
         let variable_ref = Vm::calculate_hash(&variable);
         if variable.value_ref.is_array() {
+            let owner_reference = self.global_owner_reference(variable);
             // When we load a global array we allocated it on the heap
             self.vm.allocate_array_if_needed(owner_reference, variable_ref, variable.value_ref.value_type.clone(), variable);
             let array = self.vm.array_from_heap_reference(owner_reference, variable_ref).unwrap();
             let arguments = vec![Value::String(Some(array.name.clone())), Value::String(Some(array.scope.as_string()))];
             // Calling native getglobalarray which put on stack array: number of stack entreies + (index/value reference)*
             // TODO: doc
+            let stack_len = self.stack.len();
             native_method_handler.handle(&Native { name: "getglobalarray".to_string() }, arguments, self, call_frame, &self.current_source_line, class.name.clone());
+            if self.stack.len() == stack_len { // the host does not store this array: keep the copy of the VM
+                self.stack.push(StackEntry::HeapReference((owner_reference, variable_ref)));
+                return Ok(());
+            }
             let number_of_stack_entries = self.stack.pop().map_err(|err| self.new_runtime_from_temporary(err.clone(), err.message.as_str()))?;
             let number_of_stack_entries = self.value_from_stack_entry(&number_of_stack_entries, call_frame, class, instance)?.number_value().unwrap() as usize;
+            if owner_reference == self.array_owner_reference { // an element that the host does not have any more must not come back
+                array.values.write().unwrap().clear();
+            }
             let mut i = 0;
             loop {
                 if i >= number_of_stack_entries {

@@ -379,14 +379,19 @@ impl Vm {
     }
 
     pub fn allocate_array_if_needed(&self, owner_reference: u64, reference: u64, value_type: ValueType, variable: &Variable) {
-        if self.heap.read().unwrap().get(&owner_reference).is_none() {
-            self.heap.write().unwrap().insert(owner_reference, Default::default());
-        }
+        self.heap.write().unwrap().entry(owner_reference).or_default(); // another thread can insert it first
         let heap_ref = self.heap.read().unwrap();
         let mut owner_entries = heap_ref.get(&owner_reference).unwrap().write().unwrap();
         if owner_entries.get(&reference).is_none() {
-            owner_entries.insert(reference, HeapEntry::Array(Arc::new(Array::new(reference, value_type, variable.scope.clone(), variable.name.clone()))));
+            // The host reads the type at the end of the name: "a$" for a$[0]
+            let name = if variable.value_ref.is_string_array() { format!("{}$", variable.name) } else { variable.name.clone() };
+            owner_entries.insert(reference, HeapEntry::Array(Arc::new(Array::new(reference, value_type, variable.scope.clone(), name))));
         }
+    }
+
+    // Frees the arrays of a player or an account that a thread used
+    pub(crate) fn free_arrays(&self, owner_reference: u64) {
+        self.heap.write().unwrap().remove(&owner_reference);
     }
 
     pub fn store_instance_on_heap(&self, owner_reference: u64, reference: u64, instance: Arc<Instance>) {

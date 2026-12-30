@@ -160,7 +160,7 @@ fn input_stores_the_answer_in_an_array_element() {
     assert_eq!(String::from("x Hello world from input x"), value("server_string").string_value().unwrap().clone());
     let store = vm_hook.global_variable_store.lock().unwrap();
     assert!(store.iter().any(|entry| entry.name == "c" && entry.scope == "char_temporary" && entry.index == Some(3) && entry.value == Value::new_number(10)));
-    assert!(store.iter().any(|entry| entry.name == "d" && entry.scope == "char_temporary" && entry.index == Some(3) && entry.value == Value::new_string("Hello world from input".to_string())));
+    assert!(store.iter().any(|entry| entry.name == "d$" && entry.scope == "char_temporary" && entry.index == Some(3) && entry.value == Value::new_string("Hello world from input".to_string())));
 }
 #[test]
 fn explode_writes_parts_in_array() {

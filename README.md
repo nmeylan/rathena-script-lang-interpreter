@@ -75,7 +75,10 @@ setarray getelementofarray(.@a$, 0), "bye"; // getelementofarray() returns a ref
 
 ## Global variable array
 - `getglobalarrayref`: put reference of a global variable array on the stack
-- `implode($array$, "|")` on a global array without index asks the host for a scalar (`getglobalvariable`), not for the array
+- `implode($array$, "|")`, `inarray`, `countinarray` and `getelementofarray` on a global array without index ask the host for a scalar (`getglobalvariable`), not for the array
+- the host gives the values of a global array at each read (`getglobalarray`) and receives the elements of the copy of the VM at each write (`setglobalarray`). The name of a string array ends with `$`. `deletearray` calls `removeitemsglobalarray` from the start index to the old length, then `setglobalarray` with the elements that remain. The host must handle these calls for every scope: an element that it does not remove comes back
+- arrays of a player or an account (`@`, `#`, `##` and character variables): each script execution has its own copy, replaced by the values of the host at each read and freed at the end. A reference to this copy is valid only while the script runs
+- arrays of the server (`$` and `$@`): all executions share one copy, and the values of the host are added to it. If the host ignores `getglobalarray`, the copy keeps the values that scripts wrote. Two scripts that write the same array at the same time can lose a write, even when they change different elements
 
 ## Array that was never filled
 An array whose filling code never ran does not exist in the VM: with `if (0) { setarray .@a[0], 1; }`

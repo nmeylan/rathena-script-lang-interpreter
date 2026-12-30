@@ -46,35 +46,37 @@ impl Array {
     pub fn assign<F>(&self, index: usize, constant_pool_reference: Option<u64>, callback: Option<F>)
     where F: Fn(Self)
     {
-        let len = self.values.read().unwrap().len();
-        if index >= len {
-            for _ in len..index + 1 {
-                self.values.write().unwrap().push(None);
-            }
+        let mut values = self.values.write().unwrap();
+        if index >= values.len() {
+            values.resize(index + 1, None);
         }
-        self.values.write().unwrap()[index] = constant_pool_reference;
+        values[index] = constant_pool_reference;
+        drop(values);
         if let Some(callback) = callback {
             callback(self.clone());
         }
     }
 
     pub fn get(&self, index: usize) -> Result<Option<u64>, TemporaryRuntimeError> {
-        let len = self.values.read().unwrap().len();
-        if index >= len {
-            return Err(TemporaryRuntimeError::new_string(format!("Array index out of bounds: index {}, length {}", index, len)));
+        let values = self.values.read().unwrap();
+        if index >= values.len() {
+            return Err(TemporaryRuntimeError::new_string(format!("Array index out of bounds: index {}, length {}", index, values.len())));
         }
-        Ok(*self.values.read().unwrap().get(index).unwrap())
+        Ok(values[index])
     }
 
+    // The callback receives the start index and the length before the removal
     pub fn remove<F>(&self, index: usize, count: usize, callback: Option<F>)
         where F: Fn(Self, usize, usize)
     {
-        let len = self.len();
+        let mut values = self.values.write().unwrap();
+        let len = values.len();
         let end = index.saturating_add(count).min(len);
         let index = index.min(end);
-        self.values.write().unwrap().drain(index..end);
+        values.drain(index..end);
+        drop(values);
         if let Some(callback) = callback {
-            callback(self.clone(), index, end);
+            callback(self.clone(), index, len);
         }
     }
 

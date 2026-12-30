@@ -306,7 +306,7 @@ fn explode(thread: &Thread, native: &Native, class: &Class, instance: &mut Optio
         Scope::Instance => instance.as_ref().ok_or_else(|| thread.new_runtime_error("Can't store instance variable in a static(non-instance) context".to_string()))?.hash_code(),
         Scope::Npc => class.hash_code(),
         Scope::Local => call_frame.hash_code(),
-        _ => Vm::calculate_hash(&variable),
+        _ => thread.global_owner_reference(&variable),
     };
     let variable_reference = Vm::calculate_hash(&variable);
     thread.variable_assign_reference(class, instance, call_frame, native_method_handler, variable, owner_reference)?;
@@ -449,7 +449,7 @@ fn getd(thread: &Thread, class: &Class, instance: &Option<Arc<Instance>>, call_f
     } else if mem::discriminant(&variable_from_string.scope) == mem::discriminant(&Scope::Local) {
         thread.stack.push(StackEntry::VariableReference((variable_from_string.scope.clone(), call_frame.hash_code(), variable_reference)));
     } else {
-        thread.load_global(class, &mut None, call_frame, native_method_handler, &variable_from_string, variable_reference)?
+        thread.load_global(class, &mut None, call_frame, native_method_handler, &variable_from_string)?
     };
     if variable_from_string.value_ref.borrow().is_array() {
         // pop HeapReference, we don't need it on stack as we already have all reference to be able to load array.
@@ -468,7 +468,7 @@ fn load_array_index_value(thread: &Thread, class: &Class, instance: &Option<Arc<
     } else if mem::discriminant(&variable_from_string.scope) == mem::discriminant(&Scope::Local) {
         call_frame.hash_code()
     } else {
-        variable_reference
+        thread.global_owner_reference(variable_from_string)
     };
     let index = array_index_from_string(thread, variable_identifier)?;
     thread.load_array_element(owner_reference, variable_reference, index, || match variable_from_string.scope {
@@ -500,6 +500,8 @@ fn setd(thread: &Thread, class: &Class, instance: &mut Option<Arc<Instance>>, ca
         instance.as_ref().unwrap().hash_code()
     } else if mem::discriminant(&variable.scope) == mem::discriminant(&Scope::Npc) {
         class.hash_code()
+    } else if variable.scope.is_global() {
+        thread.global_owner_reference(&variable)
     } else {
         call_frame.hash_code()
     };
@@ -572,13 +574,13 @@ fn declare_array_from_name(thread: &Thread, class: &Class, instance: &mut Option
     } else if mem::discriminant(&variable.scope) == mem::discriminant(&Scope::Local) {
         call_frame.hash_code()
     } else {
-        variable_reference
+        thread.global_owner_reference(&variable)
     };
     let stack_len = thread.stack.len();
     thread.variable_assign_reference(class, instance, call_frame, native_method_handler, variable.clone(), owner_reference)?;
     if variable.scope.is_global() {
         // Reads the values the host has
-        thread.load_global(class, instance, call_frame, native_method_handler, &variable, owner_reference)?;
+        thread.load_global(class, instance, call_frame, native_method_handler, &variable)?;
     }
     // pop the HeapReference pushed by the declaration and the load
     thread.stack.truncate(stack_len);
@@ -646,6 +648,9 @@ fn deletearray(thread: &Thread, call_frame: &mut CallFrame, native_method_handle
     let size = arguments[1].number_value().map_err(|err| thread.new_runtime_from_temporary(err, "deletearray second argument should be number of element to delete"))? as usize;
     let array = thread.vm.array_from_heap_reference(*owner_reference, *reference).unwrap();
     array.remove(*index, size, thread.array_remove_items_callback(call_frame, native_method_handler, array.clone(), &class));
+    if let Some(callback) = thread.array_update_callback(call_frame, native_method_handler, array.clone(), &class) {
+        callback(array.as_ref().clone());
+    }
     Ok(())
 }
 
