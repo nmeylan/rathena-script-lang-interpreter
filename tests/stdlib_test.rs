@@ -439,3 +439,39 @@ fn rand_with_range_below_two_is_a_runtime_error() {
         assert_eq!(format!("rand range should be at least 2, but was {}", range), runtime_error.message);
     }
 }
+
+#[test]
+fn rand_includes_both_bounds() {
+    // Given
+    let script = r#"
+    .@smallest = 100;
+    .@largest = -100;
+    for (.@i = 0; .@i < 1000; .@i++) {
+        .@a = rand(5, 7);
+        .@b = rand(7, 5);
+        if (.@a < .@smallest) .@smallest = .@a;
+        if (.@b < .@smallest) .@smallest = .@b;
+        if (.@a > .@largest) .@largest = .@a;
+        if (.@b > .@largest) .@largest = .@b;
+    }
+    vm_dump_var("smallest", .@smallest);
+    vm_dump_var("largest", .@largest);
+    "#;
+    // When
+    let values = run_script(script).unwrap();
+    // Then
+    assert_eq!(Value::new_number(5), values["smallest"]);
+    assert_eq!(Value::new_number(7), values["largest"]);
+}
+
+#[test]
+fn rand_with_equal_bounds_is_a_runtime_error() {
+    // Given
+    let script = r#"
+    vm_dump_var("r", rand(4, 4));
+    "#;
+    // When
+    let runtime_error = run_script(script).err().unwrap();
+    // Then
+    assert_eq!("rand minimum and maximum should be different, but both were 4", runtime_error.message);
+}

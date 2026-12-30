@@ -1,6 +1,4 @@
 use std::borrow::Borrow;
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hasher};
 use std::mem;
 use std::sync::Arc;
 
@@ -80,8 +78,11 @@ pub(crate) fn handle_native_method(thread: &Thread, native: &Native, class: &Cla
                 thread.new_runtime_from_temporary(err, "rand first argument should be a number"))?;
             let max = arguments[1].number_value().map_err(|err|
                 thread.new_runtime_from_temporary(err, "rand first argument should be a number"))?;
-            let res = (RandomState::new().build_hasher().finish() % max as u64) + min as u64; // this random function is crap, should do the job for random in npc
-            thread.push_constant_on_stack(Value::new_number(res as i32));
+            // As in rAthena, both bounds are included and can be swapped, and equal bounds are an error that ends the script
+            if min == max {
+                return Err(thread.new_runtime_error(format!("rand minimum and maximum should be different, but both were {}", min)));
+            }
+            thread.push_constant_on_stack(Value::new_number(fastrand::i32(min.min(max)..=min.max(max))));
         }
         "min" => {
             let arg1 = arguments[0].number_value().map_err(|err|
