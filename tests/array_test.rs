@@ -521,3 +521,69 @@ fn copyarray_with_getd() {
     assert_eq!(4, events.lock().unwrap().get("d1_size").unwrap().value.number_value().unwrap().clone());
     assert_eq!(1, events.lock().unwrap().get("calls").unwrap().value.number_value().unwrap().clone());
 }
+
+#[test]
+fn copyarray_on_itself_and_with_elements_never_set() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    setarray .@a$[0], "1", "2", "3";
+    copyarray .@a$[1], .@a$[0], 3;
+    setarray .@b$[0], "1", "2", "3";
+    copyarray .@b$[0], .@b$[1], 2;
+    setarray .@c$[0], "1", "2", "3";
+    copyarray getd(".@c$[1]"), .@c$[0], 3;
+    .@h$[0] = "a";
+    .@h$[2] = "c";
+    setarray .@e$[0], "x", "y", "z", "w";
+    copyarray .@e$[0], .@h$[0], 3;
+    setarray .@f$[0], "x", "y", "z", "w";
+    copyarray .@f$[1], .@h$[1], 4;
+    setarray .@g$[0], "x", "y";
+    copyarray .@g$[1], .@h$[1], 1;
+    setarray .@k$[0], "x";
+    copyarray .@k$[0], .@a$[10], 0;
+    vm_dump_var("a", implode(.@a$, ","));
+    vm_dump_var("a_size", getarraysize(.@a$));
+    vm_dump_var("b", implode(.@b$, ","));
+    vm_dump_var("b_size", getarraysize(.@b$));
+    vm_dump_var("c", implode(.@c$, ","));
+    vm_dump_var("c_size", getarraysize(.@c$));
+    vm_dump_var("e", implode(.@e$, ","));
+    vm_dump_var("e2", .@e$[2]);
+    vm_dump_var("e_size", getarraysize(.@e$));
+    vm_dump_var("f", implode(.@f$, ","));
+    vm_dump_var("f2", .@f$[2]);
+    vm_dump_var("f_size", getarraysize(.@f$));
+    vm_dump_var("g", implode(.@g$, ","));
+    vm_dump_var("g_size", getarraysize(.@g$));
+    vm_dump_var("k", implode(.@k$, ","));
+    vm_dump_var("k_size", getarraysize(.@k$));
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    let string = |name: &str| events.lock().unwrap().get(name).unwrap().value.string_value().unwrap().clone();
+    let number = |name: &str| events.lock().unwrap().get(name).unwrap().value.number_value().unwrap();
+    assert_eq!("1,1,2,3", string("a"));
+    assert_eq!(4, number("a_size"));
+    assert_eq!("2,3,3", string("b"));
+    assert_eq!(3, number("b_size"));
+    assert_eq!("1,1,2,3", string("c"));
+    assert_eq!(4, number("c_size"));
+    // implode skips an element never set
+    assert_eq!("a,c,w", string("e"));
+    assert_eq!("c", string("e2"));
+    assert_eq!(4, number("e_size"));
+    assert_eq!("x,c", string("f"));
+    assert_eq!("c", string("f2"));
+    assert_eq!(3, number("f_size"));
+    assert_eq!("x", string("g"));
+    assert_eq!(1, number("g_size"));
+    assert_eq!("x", string("k"));
+    assert_eq!(1, number("k_size"));
+}

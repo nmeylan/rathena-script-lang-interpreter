@@ -159,3 +159,34 @@ fn global_array_get_ref() {
     Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
     Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
 }
+#[test]
+fn copyarray_to_a_global_array() {
+    // Given
+    let classes = compile_script(r#"
+    .@h$[0] = "a";
+    .@h$[2] = "c";
+    setarray $a$[0], "1", "2", "3";
+    copyarray $a$[1], $a$[0], 3;
+    setarray @b$[0], "x", "y", "z";
+    copyarray @b$[0], .@h$[0], 2;
+    setarray #c$[0], "x", "y", "z";
+    copyarray #c$[1], .@h$[0], 2;
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    let vm_hook = VmHook::new(Box::new(|_| {}));
+    // When
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    let entries = |name: &str, scope: &str| {
+        let mut entries = vm_hook.find_global_array_entries(&name.to_string(), &scope.to_string()).iter()
+            .map(|entry| (entry.index.unwrap(), entry.value.string_value().unwrap().clone())).collect::<Vec<(usize, String)>>();
+        entries.sort();
+        entries
+    };
+    let expected = |values: &[(usize, &str)]| values.iter().map(|(index, value)| (*index, value.to_string())).collect::<Vec<(usize, String)>>();
+    assert_eq!(expected(&[(0, "1"), (1, "1"), (2, "2"), (3, "3")]), entries("a", "server_permanent"));
+    assert_eq!(expected(&[(0, "a"), (2, "z")]), entries("b", "char_temporary"));
+    assert_eq!(expected(&[(0, "x"), (1, "a")]), entries("c", "account_permanent"));
+    assert_eq!(8, vm_hook.global_variable_store.lock().unwrap().len());
+}

@@ -1205,14 +1205,20 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
                 let left = ctx.assignmentLeftExpression(0).unwrap();
                 // Array can be assigned using copyarray too
                 // *copyarray <destination array>[<first value>],<source array>[<first value>],<amount of data to copy>
-                self.visit_conditionalExpression(&ctx.conditionalExpression().unwrap()); // <source array>[<first value>]. Declare array variable.
-                self.visit_assignmentLeftExpression(&left); // <destination array>[<first value>]. Declare array variable.
-                self.visit_variable(left.variable().as_ref().unwrap()); // Retrieve declared destination array
-                self.visit_conditionalExpression(&ctx.conditionalExpression().unwrap()); // Retrieve source array
-                self.type_checker.drop_current_type(ctx);
+                self.visit_conditionalExpression(&ctx.conditionalExpression().unwrap()); // <source array>[<first value>]
+                if let Some(destination) = left.variable() {
+                    let variable = Self::build_variable(&destination);
+                    let is_array = variable.value_ref.borrow().is_array();
+                    // Declares the destination array and pushes it, without its index. No value is stored: the source can be the same array.
+                    self.store_variable(left.as_ref(), variable, true);
+                    // Without index, store_variable takes the source and pushes nothing: the value of the variable fills the arguments, and the native returns an error
+                    for _ in 0..if is_array { 1 } else { 3 } {
+                        self.visit_variable(&destination); // <destination array>[<first value>]
+                    }
+                }
                 // TODO ensure that argument list contains only 1 element.
                 self.visit_argumentExpressionList(&ctx.argumentExpressionList().unwrap()); // <amount of data to copy>
-                self.current_chunk().emit_op_code(CallNative { reference: Vm::calculate_hash(&"copyarray"), argument_count: 3 }, self.compilation_details_from_context(ctx));
+                self.current_chunk().emit_op_code(CallNative { reference: Vm::calculate_hash(&"copyarray"), argument_count: 4 }, self.compilation_details_from_context(ctx));
             } else {
                 for (i, left) in ctx.assignmentLeftExpression_all().iter().enumerate() {
                     self.visit_conditionalExpression(&ctx.conditionalExpression().unwrap());
@@ -1286,22 +1292,12 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
         } else if ctx.Copyarray().is_some() && ctx.functionCallExpression().is_some() { // edge case handling
             // copyarray getd(expr), <source array>[<first value>], <amount of data to copy>
             let function_call = ctx.functionCallExpression().unwrap();
+            self.visit_conditionalExpression(&ctx.conditionalExpression().unwrap()); // <source array>[<first value>]
+            self.type_checker.drop_current_type(ctx);
+            // The native creates the destination array from its name
             if !self.visit_getd_name(&function_call) {
                 return;
             }
-            // The name is needed twice, but its expression is evaluated once
-            let name = Variable { name: format!("__CP{}", self.current_chunk().next_op_code_index()), scope: Scope::Local, value_ref: Variable::variable_value(true, false) };
-            let load_name = LoadLocal(Vm::calculate_hash(&name));
-            self.store_variable(ctx, name, true);
-            // Creates the destination array
-            self.current_chunk().emit_op_code(load_name.clone(), self.compilation_details_from_context(ctx));
-            self.visit_conditionalExpression(&ctx.conditionalExpression().unwrap());
-            self.current_chunk().emit_op_code(CallNative { reference: Vm::calculate_hash(&"setd"), argument_count: 2 }, self.compilation_details_from_context(ctx));
-            // Gives the destination array
-            self.current_chunk().emit_op_code(load_name, self.compilation_details_from_context(ctx));
-            self.current_chunk().emit_op_code(CallNative { reference: Vm::calculate_hash(&"getd"), argument_count: 1 }, self.compilation_details_from_context(ctx));
-            self.visit_conditionalExpression(&ctx.conditionalExpression().unwrap()); // Retrieve source array
-            self.type_checker.drop_current_type(ctx);
             self.visit_argumentExpressionList(&ctx.argumentExpressionList().unwrap()); // <amount of data to copy>
             self.current_chunk().emit_op_code(CallNative { reference: Vm::calculate_hash(&"copyarray"), argument_count: 3 }, self.compilation_details_from_context(ctx));
         } else if ctx.Set().is_some() && ctx.functionCallExpression().is_some() { // edge case handling

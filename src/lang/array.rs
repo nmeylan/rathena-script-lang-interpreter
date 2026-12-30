@@ -83,18 +83,31 @@ impl Array {
             .map_or(-1, |index| index as isize)
     }
 
-    pub fn copyarray<F>(&self, source_array: Arc<Array>, destination_array_start_index: usize, source_array_index: usize, count: usize, callback: Option<F>) -> Result<(), TemporaryRuntimeError>
-        where F: Fn(Self)
+    pub fn copyarray<R, F>(&self, source_array: Arc<Array>, destination_array_start_index: usize, source_array_index: usize, count: usize, remove_callback: Option<R>, callback: Option<F>) -> Result<(), TemporaryRuntimeError>
+        where R: Fn(Self, usize, usize), F: Fn(Self)
     {
-        let mut destination_array_index = destination_array_start_index;
-        for index in source_array_index..(source_array_index + count) {
-            let value = source_array.get(index)?;
-            if let Some(value) = value {
-                self.assign::<F>(destination_array_index, Some(value), None);
-                destination_array_index += 1;
-            } else {
-                break;
-            }
+        if count > 0 {
+            source_array.get(source_array_index)?; // error when the start index is after the end
+        }
+        // Values are read before any is written: the source can be the same array
+        let source_values = source_array.values.read().unwrap().iter().skip(source_array_index).take(count).copied().collect::<Vec<Option<u64>>>();
+        let mut values = self.values.write().unwrap();
+        let len = values.len();
+        // As in rAthena, an element never set is copied too: the destination element loses its value
+        let end = destination_array_start_index.saturating_add(count).min(len.max(destination_array_start_index + source_values.len()));
+        values.resize(len.max(end), None);
+        let mut is_value_removed = false;
+        for index in destination_array_start_index..end {
+            let value = source_values.get(index - destination_array_start_index).copied().flatten();
+            is_value_removed |= values[index].is_some() && value.is_none();
+            values[index] = value;
+        }
+        while values.last().is_some_and(|value| value.is_none()) {
+            values.pop();
+        }
+        drop(values);
+        if is_value_removed && let Some(remove_callback) = remove_callback {
+            remove_callback(self.clone(), destination_array_start_index, len);
         }
         if let Some(callback) = callback {
             callback(self.clone());

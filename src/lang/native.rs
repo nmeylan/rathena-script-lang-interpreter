@@ -45,7 +45,7 @@ pub(crate) fn handle_native_method(thread: &Thread, native: &Native, class: &Cla
             countinarray(thread, &arguments, &arguments_ref)?
         }
         "copyarray" => {
-            copyarray(thread, call_frame, native_method_handler, arguments, &class)?
+            copyarray(thread, class, instance, call_frame, native_method_handler, arguments)?
         }
         "setd" => {
             setd(thread, class, instance, call_frame, &arguments, arguments_ref, native_method_handler)?
@@ -510,13 +510,21 @@ fn array_index_from_string(variable_identifier: &str) -> usize {
     variable_identifier[opening_bracket_index + 1..closing_bracket_index].parse::<usize>().unwrap()
 }
 
-fn copyarray(thread: &Thread, call_frame: &mut CallFrame, native_method_handler: &&dyn NativeMethodHandler, arguments: Vec<Value>, class: &Class) -> Result<(), RuntimeError> {
-    let (destination_owner_reference, destination_reference, _, destination_index) = arguments[0].array_entry_value().map_err(|err|
-        thread.new_runtime_from_temporary(err, "copyarray first argument should be an array element"))?;
-    let (source_array_owner_reference, source_array_reference, _, source_array_index) = arguments[1].array_entry_value().map_err(|err|
+fn copyarray(thread: &Thread, class: &Class, instance: &mut Option<Arc<Instance>>, call_frame: &mut CallFrame, native_method_handler: &&dyn NativeMethodHandler, arguments: Vec<Value>) -> Result<(), RuntimeError> {
+    // The source is the first argument, the destination is the one before the count
+    let (source, destination, count) = (&arguments[0], &arguments[arguments.len() - 2], &arguments[arguments.len() - 1]);
+    let (destination_owner_reference, destination_reference, destination_index) = if arguments.len() == 3 { // copyarray getd(name), ...
+        let name = destination.string_value().map_err(|err| thread.new_runtime_from_temporary(err, "copyarray first argument should be an array element"))?;
+        declare_array_from_name(thread, class, instance, call_frame, native_method_handler, name)?
+    } else {
+        let (destination_owner_reference, destination_reference, _, destination_index) = destination.array_entry_value().map_err(|err|
+            thread.new_runtime_from_temporary(err, "copyarray first argument should be an array element"))?;
+        (*destination_owner_reference, *destination_reference, *destination_index)
+    };
+    let (source_array_owner_reference, source_array_reference, _, source_array_index) = source.array_entry_value().map_err(|err|
         thread.new_runtime_from_temporary(err, "copyarray second argument should be an array element"))?;
-    let count = arguments[2].number_value().map_err(|err| thread.new_runtime_from_temporary(err, "copyarray third argument should be  theamount of data to copy"))?;
-    let destination_array = thread.vm.array_from_heap_reference(*destination_owner_reference, *destination_reference).unwrap();
+    let count = count.number_value().map_err(|err| thread.new_runtime_from_temporary(err, "copyarray third argument should be  theamount of data to copy"))?;
+    let destination_array = thread.vm.array_from_heap_reference(destination_owner_reference, destination_reference).unwrap();
     let source_array = thread.vm.array_from_heap_reference(*source_array_owner_reference, *source_array_reference).unwrap();
     if destination_array.value_type != source_array.value_type {
         return Err(RuntimeError::new_string(thread.current_source_line.clone(),
@@ -524,8 +532,37 @@ fn copyarray(thread: &Thread, call_frame: &mut CallFrame, native_method_handler:
                                             format!("copyarray - tried to assign an array of {} (second argument) to an array of {}",
                                                     source_array.value_type.display_type(), destination_array.value_type.display_type())));
     }
-    destination_array.copyarray(source_array, *destination_index, *source_array_index, count as usize, thread.array_update_callback(call_frame, native_method_handler, destination_array.clone(), &class))
+    destination_array.copyarray(source_array, destination_index, *source_array_index, count as usize,
+                                thread.array_remove_items_callback(call_frame, native_method_handler, destination_array.clone(), &class),
+                                thread.array_update_callback(call_frame, native_method_handler, destination_array.clone(), &class))
         .map_err(|err| RuntimeError::from_temporary(thread.current_source_line.clone(), thread.stack_traces.clone(), err))
+}
+
+// Creates the array of "copyarray getd(name)" when it does not exist. Gives its owner reference, its reference and the index of the name
+fn declare_array_from_name(thread: &Thread, class: &Class, instance: &mut Option<Arc<Instance>>, call_frame: &mut CallFrame, native_method_handler: &&dyn NativeMethodHandler, name: &String) -> Result<(u64, u64, usize), RuntimeError> {
+    let variable = Variable::from_string(name);
+    if !variable.value_ref.borrow().is_array() {
+        return Err(thread.new_runtime_error(format!("copyarray first argument should be an array element. \"{}\" has no index", name)));
+    }
+    let variable_reference = Vm::calculate_hash(&variable);
+    let owner_reference = if mem::discriminant(&variable.scope) == mem::discriminant(&Scope::Instance) {
+        instance.as_ref().unwrap().hash_code()
+    } else if mem::discriminant(&variable.scope) == mem::discriminant(&Scope::Npc) {
+        class.hash_code()
+    } else if mem::discriminant(&variable.scope) == mem::discriminant(&Scope::Local) {
+        call_frame.hash_code()
+    } else {
+        variable_reference
+    };
+    let stack_len = thread.stack.len();
+    thread.variable_assign_reference(class, instance, call_frame, native_method_handler, variable.clone(), owner_reference)?;
+    if variable.scope.is_global() {
+        // Reads the values the host has
+        thread.load_global(class, instance, call_frame, native_method_handler, &variable, owner_reference)?;
+    }
+    // pop the HeapReference pushed by the declaration and the load
+    thread.stack.truncate(stack_len);
+    Ok((owner_reference, variable_reference, array_index_from_string(name)))
 }
 
 fn inarray(thread: &Thread, arguments: &[Value], arguments_ref: Vec<Option<u64>>) -> Result<(), RuntimeError> {
