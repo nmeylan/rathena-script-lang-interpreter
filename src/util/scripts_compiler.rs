@@ -1,7 +1,5 @@
 use std::collections::HashMap;
 use std::default::Default;
-use std::fs::File;
-use std::io::{BufReader, Read};
 use std::mem;
 use std::path::Path;
 
@@ -15,6 +13,7 @@ use crate::lang::compiler::{Compiler, parse, parse_number};
 use crate::lang::error::CompilationError;
 use crate::parser::rathenascriptlangparser::{NpcInitializationContext, NpcInitializationContextAttrs, NpcShopDiscountContextAttrs, NpcShopItemContextAttrs, NpcShopPriceContextAttrs, RathenaScriptLangParserContextType, ScriptDirContextAttrs, ScriptInitializationContext, ScriptInitializationContextAttrs, ScriptSpriteContextAttrs, ScriptXPosContextAttrs, ScriptYPosContextAttrs};
 use crate::parser::rathenascriptlangvisitor::RathenaScriptLangVisitor;
+use crate::util::file::read_script_file;
 
 pub struct Script {
     pub name: String,
@@ -64,10 +63,7 @@ pub fn compile(paths: Vec<String>, native_function_list_file_path: &str, debug_f
 }
 
 pub fn visit(path: &Path) -> Vec<Script> {
-    let file = File::open(path).unwrap();
-    let mut reader = BufReader::new(file);
-    let mut file_content = String::new();
-    reader.read_to_string(&mut file_content).unwrap();
+    let file_content = read_script_file(path);
     let Ok(tree) = parse(&file_content) else {
         return vec![]; // the compiler reports the syntax errors
     };

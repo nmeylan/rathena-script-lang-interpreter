@@ -13,6 +13,7 @@ antlr-rust = { git = "https://github.com/nmeylan/antlr4rust", rev = "42d78dd"}
 serde = {version = "1", features = ["derive", "rc"]}
 bitcode = { version = "0.5.1", features = ["serde", "derive"] }
 fastrand = "2.0.1"
+encoding_rs = "0.8.35"
 #
 #[patch."https://github.com/nmeylan/antlr4rust"]
 #antlr-rust = {path = "C:\\dev\\antlr4rust"}

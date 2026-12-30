@@ -4,8 +4,6 @@ use std::collections::HashMap;
 use std::default::Default;
 
 use std::fmt::{Debug, Display, Formatter};
-use std::fs::File;
-use std::io::{BufReader, Read};
 use std::mem;
 use std::ops::Deref;
 use std::path::Path;
@@ -34,6 +32,7 @@ use crate::lang::vm::{NATIVE_FUNCTIONS, NativeFunction, Vm};
 use crate::parser::rathenascriptlanglexer::{*};
 use crate::parser::rathenascriptlangparser::{*};
 use crate::parser::rathenascriptlangvisitor::{*};
+use crate::util::file::read_script_file;
 
 // Labels below will be turned into functions
 const HOOK_LABEL: &[&str] = &[
@@ -201,10 +200,7 @@ impl Compiler {
     }
 
     pub fn compile_file_and_keep_state(&mut self, script_path: &Path) {
-        let file = File::open(script_path).unwrap();
-        let mut reader = BufReader::new(file);
-        let mut file_content = String::new();
-        reader.read_to_string(&mut file_content).unwrap();
+        let file_content = read_script_file(script_path);
         self.file_name = script_path.to_str().unwrap().to_string();
         self.compile_content_and_keep_state(file_content)
     }
