@@ -662,6 +662,34 @@ impl Compiler {
         self.visit_conditionalExpression(condition);
     }
 
+    // set(getd(expr), value) and setarray getd(expr), value, other values... are compiled into setd(expr, value, other values...)
+    // Returns false when the function is not "getd" with a single argument
+    fn visit_setd<'input>(&mut self, node: &(dyn RathenaScriptLangParserContext<'input> + 'input), function_call: &FunctionCallExpressionContextAll<'input>,
+                          value: &ConditionalExpressionContextAll<'input>, other_values: Option<Rc<ArgumentExpressionListContextAll<'input>>>) -> bool {
+        if function_call.Identifier().map(|identifier| identifier.get_text()) != Some("getd".to_string()) {
+            self.register_error(CompilationErrorType::Generic, function_call, "Only \"getd\" function allowed here".to_string());
+            return false;
+        }
+        let Some(getd_arguments) = function_call.argumentExpressionList().filter(|arguments| arguments.conditionalExpression_all().len() == 1) else {
+            self.register_error(CompilationErrorType::Generic, function_call, "\"getd\" accept only 1 argument".to_string());
+            return false;
+        };
+        self.visit_argumentExpressionList(&getd_arguments);
+        self.visit_conditionalExpression(value);
+        let other_values_count = other_values.as_ref().map_or(0, |other_values| other_values.conditionalExpression_all().len());
+        if let Some(other_values) = other_values.as_ref() {
+            self.visit_argumentExpressionList(other_values);
+        }
+        self.type_checker.remove_type(2 + other_values_count);
+        let setd_variable_expression = getd_arguments.conditionalExpression_all().get(0).unwrap().get_text();
+        if setd_variable_expression.starts_with(&format!("\"{}", &Scope::Local.prefix())) {
+            self.current_chunk().add_local_setd(Vm::calculate_hash(&setd_variable_expression))
+        }
+        let native_name = "setd";
+        self.current_chunk().emit_op_code(CallNative { reference: Vm::calculate_hash(&native_name), argument_count: 2 + other_values_count }, self.compilation_details_from_context(node));
+        true
+    }
+
     fn goto<'input>(&mut self, label: String, node: &(dyn RathenaScriptLangParserContext<'input> + 'input)) {
         let index = self.current_chunk().emit_op_code(OpCode::Goto(0), self.compilation_details_from_context(node));
         let detail = self.compilation_details_from_context(node);
@@ -1174,8 +1202,16 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
                 }
             }
         } else if ctx.Setarray().is_some() && ctx.functionCallExpression().is_some() { // edge case handling
-            if let Some(function_call) = ctx.functionCallExpression() {
-                if function_call.Identifier().unwrap().get_text() == "getelementofarray" {
+            let function_call = ctx.functionCallExpression().unwrap();
+            match function_call.Identifier().map(|identifier| identifier.get_text()).as_deref() {
+                Some("getd") => {
+                    self.visit_setd(ctx, &function_call, &ctx.conditionalExpression().unwrap(), ctx.argumentExpressionList());
+                }
+                Some("getelementofarray") => {
+                    if ctx.argumentExpressionList().is_some() {
+                        self.register_error(CompilationErrorType::Generic, function_call.as_ref(), "setarray on getelementofarray only accept 1 value".to_string());
+                        return;
+                    }
                     if let Some(getlementofarray_arguments) = function_call.argumentExpressionList() {
                         if getlementofarray_arguments.conditionalExpression_all().len() != 2 {
                             self.register_error(CompilationErrorType::Generic, function_call.as_ref(), "getelementofarray only accept 2 arguments".to_string());
@@ -1189,28 +1225,39 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
                         self.current_chunk().emit_op_code(ArrayStore, self.compilation_details_from_context(ctx));
                     }
                 }
+                _ => {
+                    self.register_error(CompilationErrorType::Generic, function_call.as_ref(), "Only \"getd\" and \"getelementofarray\" functions allowed here".to_string());
+                }
             }
         } else if ctx.Set().is_some() && ctx.functionCallExpression().is_some() { // edge case handling
             // handle set(getd(expr), assignement_expr); -> transform into setd(expr, assigment_expr);
-            let function_call = ctx.functionCallExpression().unwrap();
-            if function_call.Identifier().unwrap().get_text() != "getd" {
-                self.register_error(CompilationErrorType::Generic, function_call.as_ref(), "Only \"getd\" function allowed here".to_string());
-                return;
-            }
-            if function_call.argumentExpressionList().unwrap().conditionalExpression_all().len() != 1 {
-                self.register_error(CompilationErrorType::Generic, function_call.as_ref(), "\"getd\" accept only 1 argument".to_string());
-                return;
-            }
-            self.visit_argumentExpressionList(function_call.argumentExpressionList().as_ref().unwrap());
-            self.visit_conditionalExpression(&ctx.conditionalExpression().unwrap());
-            let setd_variable_expression = function_call.argumentExpressionList().unwrap().conditionalExpression_all().get(0).unwrap().get_text();
-            if setd_variable_expression.starts_with(&format!("\"{}", &Scope::Local.prefix())) {
-                self.current_chunk().add_local_setd(Vm::calculate_hash(&setd_variable_expression))
-            }
-            let native_name = "setd";
-            self.current_chunk().emit_op_code(CallNative { reference: Vm::calculate_hash(&native_name), argument_count: 2 }, self.compilation_details_from_context(ctx));
+            self.visit_setd(ctx, &ctx.functionCallExpression().unwrap(), &ctx.conditionalExpression().unwrap(), None);
         } else {
             self.visit_children(ctx);
+        }
+    }
+
+    fn visit_setExpression(&mut self, ctx: &SetExpressionContext<'input>) {
+        let value = ctx.conditionalExpression().unwrap();
+        if let Some(function_call) = ctx.functionCallExpression() {
+            // set(getd(expr), value) gives the variable: expr is evaluated twice
+            if self.visit_setd(ctx, &function_call, &value, None) {
+                self.visit_functionCallExpression(&function_call);
+            }
+        } else {
+            let variable_ctx = ctx.variable().unwrap();
+            let variable = Self::build_variable(&variable_ctx);
+            let is_array = variable.value_ref.borrow().is_array();
+            self.visit_conditionalExpression(&value);
+            self.type_checker.pop_expression_type();
+            // Types of the expression around set are kept: a wrong type is a runtime error
+            self.store_variable(ctx, variable, false);
+            if is_array {
+                self.visit_conditionalExpression(variable_ctx.conditionalExpression().as_ref().unwrap());
+                self.type_checker.pop_expression_type();
+                self.current_chunk().emit_op_code(ArrayStore, self.compilation_details_from_context(ctx));
+            }
+            self.visit_variable(&variable_ctx);
         }
     }
 

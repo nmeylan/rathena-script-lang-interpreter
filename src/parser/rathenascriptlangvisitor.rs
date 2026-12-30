@@ -40,6 +40,12 @@ pub trait RathenaScriptLangVisitor<'input>: ParseTreeVisitor<'input,RathenaScrip
 	fn visit_postfixExpression(&mut self, ctx: &PostfixExpressionContext<'input>) { self.visit_children(ctx) }
 
 	/**
+	 * Visit a parse tree produced by {@link RathenaScriptLangParser#setExpression}.
+	 * @param ctx the parse tree
+	 */
+	fn visit_setExpression(&mut self, ctx: &SetExpressionContext<'input>) { self.visit_children(ctx) }
+
+	/**
 	 * Visit a parse tree produced by {@link RathenaScriptLangParser#incrementThenLoad}.
 	 * @param ctx the parse tree
 	 */
@@ -475,6 +481,14 @@ pub trait RathenaScriptLangVisitorCompat<'input>:ParseTreeVisitorCompat<'input, 
 	 * @param ctx the parse tree
 	 */
 		fn visit_postfixExpression(&mut self, ctx: &PostfixExpressionContext<'input>) -> Self::Return {
+			self.visit_children(ctx)
+		}
+
+	/**
+	 * Visit a parse tree produced by {@link RathenaScriptLangParser#setExpression}.
+	 * @param ctx the parse tree
+	 */
+		fn visit_setExpression(&mut self, ctx: &SetExpressionContext<'input>) -> Self::Return {
 			self.visit_children(ctx)
 		}
 
@@ -1034,6 +1048,11 @@ where
 
 	fn visit_postfixExpression(&mut self, ctx: &PostfixExpressionContext<'input>){
 		let result = <Self as RathenaScriptLangVisitorCompat>::visit_postfixExpression(self, ctx);
+        *<Self as ParseTreeVisitorCompat>::temp_result(self) = result;
+	}
+
+	fn visit_setExpression(&mut self, ctx: &SetExpressionContext<'input>){
+		let result = <Self as RathenaScriptLangVisitorCompat>::visit_setExpression(self, ctx);
         *<Self as ParseTreeVisitorCompat>::temp_result(self) = result;
 	}
 

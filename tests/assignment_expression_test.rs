@@ -474,3 +474,36 @@ fn variable_name_starting_with_a_digit_or_reserved_word() {
     assert_eq!(Value::new_string("shop".to_string()), events.get("shop").unwrap().value);
     assert_eq!("b", events.get("2nd").unwrap().value.string_value().unwrap());
 }
+
+#[test]
+fn set_as_an_expression() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    function three {
+        return 3;
+    }
+    if (set(.@a, three()) > 0) .@in_condition = 1;
+    .@b = 1 + set(.@c, 4);
+    .@d = 2 * set(getd(".@e"), 5);
+    vm_dump_var("a", .@a);
+    vm_dump_var("in_condition", .@in_condition);
+    vm_dump_var("b", .@b);
+    vm_dump_var("c", .@c);
+    vm_dump_var("d", .@d);
+    vm_dump_var("e", .@e);
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(3, events.lock().unwrap().get("a").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(1, events.lock().unwrap().get("in_condition").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(5, events.lock().unwrap().get("b").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(4, events.lock().unwrap().get("c").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(10, events.lock().unwrap().get("d").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(5, events.lock().unwrap().get("e").unwrap().value.number_value().unwrap().clone());
+}

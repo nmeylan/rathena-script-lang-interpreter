@@ -31,6 +31,12 @@ postfixExpression
     | loadThenIncrement
     | '(' conditionalExpression ')'
     | functionCallExpression
+    | setExpression
+    ;
+
+// Assigns, then gives the variable
+setExpression
+    : 'set' '(' (functionCallExpression | variable) ',' conditionalExpression ')'
     ;
 
 incrementThenLoad
@@ -115,7 +121,7 @@ assignmentExpression
     : (assignmentLeftExpression assignmentOperator)+ conditionalExpression
     |   'set' '('? functionCallExpression ',' conditionalExpression ')'? // only set(getd()) will be allowed by compiler, not any function call
     |   'set' '('? assignmentLeftExpression ',' conditionalExpression ')'?
-    |   'setarray' '('? functionCallExpression ',' conditionalExpression ')'? // only set(getelementofarray()) will be allowed by compiler, not any function call
+    |   'setarray' '('? functionCallExpression ',' conditionalExpression (',' argumentExpressionList)? ')'? // only setarray getd() and getelementofarray() will be allowed by compiler, not any function call
     |   'setarray' '('? assignmentLeftExpression ',' conditionalExpression (',' argumentExpressionList)? ')'?
     |   'copyarray' '('? assignmentLeftExpression ',' conditionalExpression ',' argumentExpressionList ')'?
     ;

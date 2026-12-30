@@ -465,6 +465,12 @@ fn load_array_index_value(thread: &Thread, class: &Class, instance: &Option<Arc<
 
 fn setd(thread: &Thread, class: &Class, instance: &mut Option<Arc<Instance>>, call_frame: &mut CallFrame, arguments: &[Value], arguments_ref: Vec<Option<u64>>, native_method_handler: &&dyn NativeMethodHandler) -> Result<(), RuntimeError> {
     let variable_identifier = arguments[0].string_value().map_err(|err| thread.new_runtime_from_temporary(err, "setd first argument should be an expression producing a variable name"))?;
+    // setarray getd("name"), values...: values are assigned from index 0
+    let variable_identifier = &if arguments.len() > 2 && !variable_identifier.contains('[') {
+        format!("{}[0]", variable_identifier)
+    } else {
+        variable_identifier.clone()
+    };
     let variable_value = arguments_ref[1];
     let variable = Variable::from_string(variable_identifier);
     let variable_reference = Vm::calculate_hash(&variable);
@@ -484,6 +490,12 @@ fn setd(thread: &Thread, class: &Class, instance: &mut Option<Arc<Instance>>, ca
         let array_index = array_index_from_string(variable_identifier);
         let array = array.unwrap();
         array.assign(array_index, Some(variable_value.unwrap()), thread.array_update_callback(call_frame, native_method_handler, array.clone(), &class));
+        // pop the value and the HeapReference pushed for the assignment
+        thread.stack.truncate(thread.stack.len() - 2);
+        if arguments.len() > 2 {
+            let array_element = Value::ArrayEntry(Some((owner_reference, variable_reference, None, array_index)));
+            return setarray(thread, call_frame, native_method_handler, &[&[array_element], &arguments[2..]].concat(), &arguments_ref[1..], class);
+        }
     }
     Ok(())
 }

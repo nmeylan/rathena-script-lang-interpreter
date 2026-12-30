@@ -414,3 +414,35 @@ fn setarray_in_a_function() {
     assert_eq!(1, events.lock().unwrap().get("a0").unwrap().value.number_value().unwrap().clone());
     assert_eq!(2, events.lock().unwrap().get("a1").unwrap().value.number_value().unwrap().clone());
 }
+
+#[test]
+fn setarray_with_getd() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    .@name$ = ".q_1";
+    setarray getd(.@name$ + "[1]"), 2, 3, 4;
+    setarray getd(".q_2"), 5, 6;
+    vm_dump_var("q1_1", .q_1[1]);
+    vm_dump_var("q1_2", .q_1[2]);
+    vm_dump_var("q1_3", .q_1[3]);
+    vm_dump_var("q1_size", getarraysize(.q_1));
+    vm_dump_var("q2_0", .q_2[0]);
+    vm_dump_var("q2_1", .q_2[1]);
+    vm_dump_var("q2_size", getarraysize(.q_2));
+"#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(2, events.lock().unwrap().get("q1_1").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(3, events.lock().unwrap().get("q1_2").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(4, events.lock().unwrap().get("q1_3").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(4, events.lock().unwrap().get("q1_size").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(5, events.lock().unwrap().get("q2_0").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(6, events.lock().unwrap().get("q2_1").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(2, events.lock().unwrap().get("q2_size").unwrap().value.number_value().unwrap().clone());
+}

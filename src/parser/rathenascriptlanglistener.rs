@@ -55,6 +55,16 @@ fn enter_postfixExpression(&mut self, _ctx: &PostfixExpressionContext<'input>) {
  */
 fn exit_postfixExpression(&mut self, _ctx: &PostfixExpressionContext<'input>) { }
 /**
+ * Enter a parse tree produced by {@link RathenaScriptLangParser#setExpression}.
+ * @param ctx the parse tree
+ */
+fn enter_setExpression(&mut self, _ctx: &SetExpressionContext<'input>) { }
+/**
+ * Exit a parse tree produced by {@link RathenaScriptLangParser#setExpression}.
+ * @param ctx the parse tree
+ */
+fn exit_setExpression(&mut self, _ctx: &SetExpressionContext<'input>) { }
+/**
  * Enter a parse tree produced by {@link RathenaScriptLangParser#incrementThenLoad}.
  * @param ctx the parse tree
  */
