@@ -395,3 +395,47 @@ fn search_in_array_never_filled() {
         assert_eq!(Value::new_number(-1), values["inarray"]);
     }
 }
+
+#[test]
+fn rand_with_one_argument() {
+    // Given
+    let script = r#"
+    .@zero = 0;
+    .@one = 0;
+    .@two = 0;
+    .@other = 0;
+    for (.@i = 0; .@i < 1000; .@i++) {
+        .@r = rand(3);
+        if (.@r == 0) .@zero++;
+        else if (.@r == 1) .@one++;
+        else if (.@r == 2) .@two++;
+        else .@other++;
+    }
+    vm_dump_var("zero", .@zero);
+    vm_dump_var("one", .@one);
+    vm_dump_var("two", .@two);
+    vm_dump_var("other", .@other);
+    "#;
+    // When
+    let values = run_script(script).unwrap();
+    // Then
+    assert_eq!(Value::new_number(0), values["other"]);
+    for name in ["zero", "one", "two"] {
+        assert!(values[name].number_value().unwrap() > 0, "{} never appears", name);
+    }
+}
+
+#[test]
+fn rand_with_range_below_two_is_a_runtime_error() {
+    for range in [1, 0, -5] {
+        // Given
+        let script = format!(r#"
+        .@range = {};
+        vm_dump_var("r", rand(.@range));
+        "#, range);
+        // When
+        let runtime_error = run_script(&script).err().unwrap();
+        // Then
+        assert_eq!(format!("rand range should be at least 2, but was {}", range), runtime_error.message);
+    }
+}

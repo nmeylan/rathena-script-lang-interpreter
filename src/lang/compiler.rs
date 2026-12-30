@@ -1332,7 +1332,6 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
     fn visit_switchStatement(&mut self, ctx: &SwitchStatementContext<'input>) {
         self.current_chunk().add_new_block_state(false);
         self.visit_conditionalExpression(ctx.conditionalExpression().as_ref().unwrap());
-        let switch_expression_index = self.current_chunk().last_op_code_index();
         let switch_block = ctx.switchBlock();
         let switch_block = switch_block.as_ref().unwrap();
         /*
@@ -1347,7 +1346,6 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
             goto_op_code_indices_to_update.insert(i, vec![]);
             for switch_labels in switch_block_group.switchLabels().iter() {
                 for (_j, label) in switch_labels.switchLabel_all().iter().enumerate() {
-                    let (_switch_expression_op_code, _) = self.current_chunk().clone_op_code_at(switch_expression_index);
                     let last_op_code_index_before_case = self.current_chunk().last_op_code_index();
                     if label.Case().is_some() {
                         match label.constantExpression().as_ref() {

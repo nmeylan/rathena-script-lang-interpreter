@@ -58,7 +58,7 @@ pub const NATIVE_FUNCTIONS: &[StaticNativeFunction] = &[
     StaticNativeFunction { name: "getglobalarrayref", return_type: None, min_arguments: 1, max_arguments: 1 },
     // stdlib
     StaticNativeFunction { name: "pow", return_type: Some(ValueType::Number), min_arguments: 2, max_arguments: 2 },
-    StaticNativeFunction { name: "rand", return_type: Some(ValueType::Number), min_arguments: 2, max_arguments: 2 },
+    StaticNativeFunction { name: "rand", return_type: Some(ValueType::Number), min_arguments: 1, max_arguments: 2 },
     StaticNativeFunction { name: "min", return_type: Some(ValueType::Number), min_arguments: 2, max_arguments: 2 },
     StaticNativeFunction { name: "max", return_type: Some(ValueType::Number), min_arguments: 2, max_arguments: 2 },
     StaticNativeFunction { name: "implode", return_type: Some(ValueType::String), min_arguments: 2, max_arguments: 2 },

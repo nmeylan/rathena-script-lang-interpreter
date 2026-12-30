@@ -67,6 +67,14 @@ pub(crate) fn handle_native_method(thread: &Thread, native: &Native, class: &Cla
             let res = value.pow(exponent as u32);
             thread.push_constant_on_stack(Value::new_number(res));
         }
+        "rand" if arguments.len() == 1 => {
+            // rand(range) gives a number from 0 to range - 1. As in rAthena, a range below 2 is an error that ends the script
+            let range = number_argument(thread, native, &arguments, 0)?;
+            if range < 2 {
+                return Err(thread.new_runtime_error(format!("rand range should be at least 2, but was {}", range)));
+            }
+            thread.push_constant_on_stack(Value::new_number(fastrand::i32(0..range)));
+        }
         "rand" => {
             let min = arguments[0].number_value().map_err(|err|
                 thread.new_runtime_from_temporary(err, "rand first argument should be a number"))?;
