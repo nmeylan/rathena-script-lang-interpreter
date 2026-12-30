@@ -390,18 +390,14 @@ impl Vm {
     }
 
     pub fn store_instance_on_heap(&self, owner_reference: u64, reference: u64, instance: Arc<Instance>) {
-        if self.heap.read().unwrap().get(&owner_reference).is_none() {
-            self.heap.write().unwrap().insert(owner_reference, Default::default());
-        }
+        self.heap.write().unwrap().entry(owner_reference).or_default(); // another thread can insert it first
         let heap_ref = self.heap.read().unwrap();
         let mut owner_entries = heap_ref.get(&owner_reference).unwrap().write().unwrap();
         owner_entries.insert(reference, HeapEntry::Instance(instance));
     }
 
     pub fn get_instance_from_heap(&self, owner_reference: u64, reference: u64) -> Result<Arc<Instance>, TemporaryRuntimeError> {
-        if self.heap.read().unwrap().get(&owner_reference).is_none() {
-            self.heap.write().unwrap().insert(owner_reference, Default::default());
-        }
+        self.heap.write().unwrap().entry(owner_reference).or_default(); // another thread can insert it first
         let heap_ref = self.heap.read().unwrap();
         let owner_entries = heap_ref.get(&owner_reference).unwrap().read().unwrap();
         let entry = owner_entries.get(&reference).ok_or(TemporaryRuntimeError::new_string(format!("Heap entry is not an instance for owner reference {} and reference {}", owner_reference, reference)))?;

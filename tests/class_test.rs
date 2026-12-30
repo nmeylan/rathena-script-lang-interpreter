@@ -2,6 +2,7 @@
 use std::collections::HashMap;
 
 use std::sync::{Arc, Mutex};
+use rathena_script_lang_interpreter::lang::class::Instance;
 use rathena_script_lang_interpreter::lang::compiler;
 use rathena_script_lang_interpreter::lang::value::Value;
 
@@ -484,4 +485,32 @@ fn getvariableofnpc_before_the_other_on_init_runs() {
     assert_eq!(0, events.lock().unwrap().get("number").unwrap().value.number_value().unwrap());
     assert_eq!(String::new(), events.lock().unwrap().get("string").unwrap().value.string_value().unwrap().clone());
     assert_eq!(0, events.lock().unwrap().get("element").unwrap().value.number_value().unwrap());
+}
+
+#[test]
+fn first_instances_of_a_class_stored_by_two_threads() {
+    // Given
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    let class_references: Vec<u64> = (1..=5000).map(|i| 1_000_000 + i).collect();
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    // When
+    let threads: Vec<_> = [1u64, 2u64].into_iter().map(|instance_reference| {
+        let vm = vm.clone();
+        let barrier = barrier.clone();
+        let class_references = class_references.clone();
+        std::thread::spawn(move || {
+            for class_reference in class_references {
+                barrier.wait();
+                vm.store_instance_on_heap(class_reference, instance_reference, Arc::new(Instance { reference: instance_reference, class_name: "Myclass".to_string(), variables: Default::default() }));
+            }
+        })
+    }).collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    // Then
+    for class_reference in class_references {
+        assert!(vm.get_instance_from_heap(class_reference, 1).is_ok());
+        assert!(vm.get_instance_from_heap(class_reference, 2).is_ok());
+    }
 }
