@@ -197,6 +197,10 @@ impl<'constant> Thread<'constant> {
                     let constant_reference = self.constant_ref_from_stack_entry(&stack_entry, &call_frame, class, instance)?;
                     self.stack.push(StackEntry::ConstantPoolReference(constant_reference));
                 }
+                OpCode::Duplicate => {
+                    let stack_entry = self.stack.peek_last().map_err(|err| self.new_runtime_from_temporary(err.clone(), err.message.as_str()))?;
+                    self.stack.push(stack_entry);
+                }
                 OpCode::StoreInstance(reference) => {
                     if instance.is_none() {
                         return Err(self.new_runtime_error("Can't store instance variable in a static(non-instance) context".to_string()));

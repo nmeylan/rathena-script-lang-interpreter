@@ -662,10 +662,10 @@ impl Compiler {
         self.visit_conditionalExpression(condition);
     }
 
-    // set(getd(expr), value) and setarray getd(expr), value, other values... are compiled into setd(expr, value, other values...)
+    // set(getd(expr), value) is compiled into setd(expr, value), setarray getd(expr), value, other values... into setarray(expr, value, other values...)
     // Returns false when the function is not "getd" with a single argument
     fn visit_setd<'input>(&mut self, node: &(dyn RathenaScriptLangParserContext<'input> + 'input), function_call: &FunctionCallExpressionContextAll<'input>,
-                          value: &ConditionalExpressionContextAll<'input>, other_values: Option<Rc<ArgumentExpressionListContextAll<'input>>>) -> bool {
+                          value: &ConditionalExpressionContextAll<'input>, other_values: Option<Rc<ArgumentExpressionListContextAll<'input>>>, is_setarray: bool) -> bool {
         if function_call.Identifier().map(|identifier| identifier.get_text()) != Some("getd".to_string()) {
             self.register_error(CompilationErrorType::Generic, function_call, "Only \"getd\" function allowed here".to_string());
             return false;
@@ -685,7 +685,7 @@ impl Compiler {
         if setd_variable_expression.starts_with(&format!("\"{}", &Scope::Local.prefix())) {
             self.current_chunk().add_local_setd(Vm::calculate_hash(&setd_variable_expression))
         }
-        let native_name = "setd";
+        let native_name = if is_setarray { "setarray" } else { "setd" };
         self.current_chunk().emit_op_code(CallNative { reference: Vm::calculate_hash(&native_name), argument_count: 2 + other_values_count }, self.compilation_details_from_context(node));
         true
     }
@@ -1205,7 +1205,7 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
             let function_call = ctx.functionCallExpression().unwrap();
             match function_call.Identifier().map(|identifier| identifier.get_text()).as_deref() {
                 Some("getd") => {
-                    self.visit_setd(ctx, &function_call, &ctx.conditionalExpression().unwrap(), ctx.argumentExpressionList());
+                    self.visit_setd(ctx, &function_call, &ctx.conditionalExpression().unwrap(), ctx.argumentExpressionList(), true);
                 }
                 Some("getelementofarray") => {
                     if ctx.argumentExpressionList().is_some() {
@@ -1231,7 +1231,7 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
             }
         } else if ctx.Set().is_some() && ctx.functionCallExpression().is_some() { // edge case handling
             // handle set(getd(expr), assignement_expr); -> transform into setd(expr, assigment_expr);
-            self.visit_setd(ctx, &ctx.functionCallExpression().unwrap(), &ctx.conditionalExpression().unwrap(), None);
+            self.visit_setd(ctx, &ctx.functionCallExpression().unwrap(), &ctx.conditionalExpression().unwrap(), None, false);
         } else {
             self.visit_children(ctx);
         }
@@ -1241,7 +1241,7 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
         let value = ctx.conditionalExpression().unwrap();
         if let Some(function_call) = ctx.functionCallExpression() {
             // set(getd(expr), value) gives the variable: expr is evaluated twice
-            if self.visit_setd(ctx, &function_call, &value, None) {
+            if self.visit_setd(ctx, &function_call, &value, None, false) {
                 self.visit_functionCallExpression(&function_call);
             }
         } else {
@@ -1250,14 +1250,21 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
             let is_array = variable.value_ref.borrow().is_array();
             self.visit_conditionalExpression(&value);
             self.type_checker.pop_expression_type();
+            if is_array {
+                // The assigned value is given: the index is evaluated once
+                self.current_chunk().emit_op_code(Duplicate, self.compilation_details_from_context(ctx));
+            }
+            let element_type = if variable.value_ref.borrow().is_string_array() { ValueType::String } else { ValueType::Number };
             // Types of the expression around set are kept: a wrong type is a runtime error
             self.store_variable(ctx, variable, false);
             if is_array {
                 self.visit_conditionalExpression(variable_ctx.conditionalExpression().as_ref().unwrap());
                 self.type_checker.pop_expression_type();
                 self.current_chunk().emit_op_code(ArrayStore, self.compilation_details_from_context(ctx));
+                self.type_checker.add_current_assigment_type(element_type, ctx);
+            } else {
+                self.visit_variable(&variable_ctx);
             }
-            self.visit_variable(&variable_ctx);
         }
     }
 

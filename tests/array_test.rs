@@ -423,6 +423,7 @@ fn setarray_with_getd() {
     .@name$ = ".q_1";
     setarray getd(.@name$ + "[1]"), 2, 3, 4;
     setarray getd(".q_2"), 5, 6;
+    setarray getd(".@v"), 4;
     vm_dump_var("q1_1", .q_1[1]);
     vm_dump_var("q1_2", .q_1[2]);
     vm_dump_var("q1_3", .q_1[3]);
@@ -430,6 +431,8 @@ fn setarray_with_getd() {
     vm_dump_var("q2_0", .q_2[0]);
     vm_dump_var("q2_1", .q_2[1]);
     vm_dump_var("q2_size", getarraysize(.q_2));
+    vm_dump_var("v0", .@v[0]);
+    vm_dump_var("v_size", getarraysize(.@v));
 "#, compiler::DebugFlag::None.value()).unwrap();
     let events_clone = events.clone();
     let vm = crate::common::setup_vm(DebugFlag::None.value());
@@ -445,4 +448,6 @@ fn setarray_with_getd() {
     assert_eq!(5, events.lock().unwrap().get("q2_0").unwrap().value.number_value().unwrap().clone());
     assert_eq!(6, events.lock().unwrap().get("q2_1").unwrap().value.number_value().unwrap().clone());
     assert_eq!(2, events.lock().unwrap().get("q2_size").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(4, events.lock().unwrap().get("v0").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(1, events.lock().unwrap().get("v_size").unwrap().value.number_value().unwrap().clone());
 }

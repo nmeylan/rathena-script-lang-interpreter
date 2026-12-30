@@ -486,12 +486,17 @@ fn set_as_an_expression() {
     if (set(.@a, three()) > 0) .@in_condition = 1;
     .@b = 1 + set(.@c, 4);
     .@d = 2 * set(getd(".@e"), 5);
+    .@f[0] = 1;
+    .@g = set(.@f[getarraysize(.@f)], 5);
     vm_dump_var("a", .@a);
     vm_dump_var("in_condition", .@in_condition);
     vm_dump_var("b", .@b);
     vm_dump_var("c", .@c);
     vm_dump_var("d", .@d);
     vm_dump_var("e", .@e);
+    vm_dump_var("g", .@g);
+    vm_dump_var("f1", .@f[1]);
+    vm_dump_var("f_size", getarraysize(.@f));
     "#, compiler::DebugFlag::None.value()).unwrap();
     let events_clone = events.clone();
     let vm = crate::common::setup_vm(DebugFlag::None.value());
@@ -506,4 +511,7 @@ fn set_as_an_expression() {
     assert_eq!(4, events.lock().unwrap().get("c").unwrap().value.number_value().unwrap().clone());
     assert_eq!(10, events.lock().unwrap().get("d").unwrap().value.number_value().unwrap().clone());
     assert_eq!(5, events.lock().unwrap().get("e").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(5, events.lock().unwrap().get("g").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(5, events.lock().unwrap().get("f1").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(2, events.lock().unwrap().get("f_size").unwrap().value.number_value().unwrap().clone());
 }

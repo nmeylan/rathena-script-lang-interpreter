@@ -31,6 +31,10 @@ pub(crate) fn handle_native_method(thread: &Thread, native: &Native, class: &Cla
         "cleararray" => {
             cleararray(thread, call_frame, native_method_handler, &arguments, &class)?
         }
+        // setarray getd(name), values...
+        "setarray" if matches!(arguments[0], Value::String(_)) => {
+            setd(thread, class, instance, call_frame, &arguments, arguments_ref, native_method_handler, true)?
+        }
         "setarray" => {
             setarray(thread, call_frame, native_method_handler, &arguments, &arguments_ref, &class)?
         }
@@ -50,7 +54,7 @@ pub(crate) fn handle_native_method(thread: &Thread, native: &Native, class: &Cla
             copyarray(thread, call_frame, native_method_handler, arguments, &class)?
         }
         "setd" => {
-            setd(thread, class, instance, call_frame, &arguments, arguments_ref, native_method_handler)?
+            setd(thread, class, instance, call_frame, &arguments, arguments_ref, native_method_handler, false)?
         }
         "getd" => {
             getd(thread, class, instance, call_frame, arguments, native_method_handler)?
@@ -463,10 +467,10 @@ fn load_array_index_value(thread: &Thread, class: &Class, instance: &Option<Arc<
     Ok(())
 }
 
-fn setd(thread: &Thread, class: &Class, instance: &mut Option<Arc<Instance>>, call_frame: &mut CallFrame, arguments: &[Value], arguments_ref: Vec<Option<u64>>, native_method_handler: &&dyn NativeMethodHandler) -> Result<(), RuntimeError> {
+fn setd(thread: &Thread, class: &Class, instance: &mut Option<Arc<Instance>>, call_frame: &mut CallFrame, arguments: &[Value], arguments_ref: Vec<Option<u64>>, native_method_handler: &&dyn NativeMethodHandler, is_setarray: bool) -> Result<(), RuntimeError> {
     let variable_identifier = arguments[0].string_value().map_err(|err| thread.new_runtime_from_temporary(err, "setd first argument should be an expression producing a variable name"))?;
     // setarray getd("name"), values...: values are assigned from index 0
-    let variable_identifier = &if arguments.len() > 2 && !variable_identifier.contains('[') {
+    let variable_identifier = &if is_setarray && !variable_identifier.contains('[') {
         format!("{}[0]", variable_identifier)
     } else {
         variable_identifier.clone()
