@@ -107,6 +107,62 @@ fn input_variable_is_read_by_its_exact_name() {
     assert_eq!(String::from("x"), events.lock().unwrap().get("string").unwrap().value.string_value().unwrap().clone());
 }
 #[test]
+fn input_stores_the_answer_in_an_array_element() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    setarray .@a[2], 4, 4, 4;
+    setarray .@a$[2], "x", "x", "x";
+    setarray .n[2], 4, 4, 4;
+    setarray .n$[2], "x", "x", "x";
+    setarray 'i[2], 4, 4, 4;
+    setarray 'i$[2], "x", "x", "x";
+    setarray $s[2], 4, 4, 4;
+    setarray $t$[2], "x", "x", "x";
+    input .@a[3];
+    input (.@a$[3]);
+    input .n[3];
+    input (.n$[3]);
+    input 'i[3];
+    input 'i$[3];
+    input @c[3];
+    input (@d$[3]);
+    input $s[3];
+    input $t$[3];
+    vm_dump_var("local", .@a[2] + " " + .@a[3] + " " + .@a[4]);
+    vm_dump_var("local_string", .@a$[2] + " " + .@a$[3] + " " + .@a$[4]);
+    vm_dump_var("npc", .n[2] + " " + .n[3] + " " + .n[4]);
+    vm_dump_var("npc_string", .n$[2] + " " + .n$[3] + " " + .n$[4]);
+    vm_dump_var("instance", 'i[2] + " " + 'i[3] + " " + 'i[4]);
+    vm_dump_var("instance_string", 'i$[2] + " " + 'i$[3] + " " + 'i$[4]);
+    vm_dump_var("char_temporary", "" + @c[3]);
+    vm_dump_var("char_temporary_string", @d$[3] + "");
+    vm_dump_var("server", $s[2] + " " + $s[3] + " " + $s[4]);
+    vm_dump_var("server_string", $t$[2] + " " + $t$[3] + " " + $t$[4]);
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    let value = |name: &str| events.lock().unwrap().get(name).unwrap().value.clone();
+    assert_eq!(String::from("4 10 4"), value("local").string_value().unwrap().clone());
+    assert_eq!(String::from("x Hello world from input x"), value("local_string").string_value().unwrap().clone());
+    assert_eq!(String::from("4 10 4"), value("npc").string_value().unwrap().clone());
+    assert_eq!(String::from("x Hello world from input x"), value("npc_string").string_value().unwrap().clone());
+    assert_eq!(String::from("4 10 4"), value("instance").string_value().unwrap().clone());
+    assert_eq!(String::from("x Hello world from input x"), value("instance_string").string_value().unwrap().clone());
+    assert_eq!(String::from("10"), value("char_temporary").string_value().unwrap().clone());
+    assert_eq!(String::from("Hello world from input"), value("char_temporary_string").string_value().unwrap().clone());
+    assert_eq!(String::from("4 10 4"), value("server").string_value().unwrap().clone());
+    assert_eq!(String::from("x Hello world from input x"), value("server_string").string_value().unwrap().clone());
+    let store = vm_hook.global_variable_store.lock().unwrap();
+    assert!(store.iter().any(|entry| entry.name == "c" && entry.scope == "char_temporary" && entry.index == Some(3) && entry.value == Value::new_number(10)));
+    assert!(store.iter().any(|entry| entry.name == "d" && entry.scope == "char_temporary" && entry.index == Some(3) && entry.value == Value::new_string("Hello world from input".to_string())));
+}
+#[test]
 fn explode_writes_parts_in_array() {
     // Given
     let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));

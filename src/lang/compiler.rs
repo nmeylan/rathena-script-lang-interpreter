@@ -16,6 +16,7 @@ use antlr_rust::InputStream;
 use antlr_rust::Parser;
 use antlr_rust::parser_rule_context::ParserRuleContext;
 use antlr_rust::recognizer::Recognizer;
+use antlr_rust::TidExt;
 use antlr_rust::rule_context::RuleContext;
 use antlr_rust::token_factory::TokenFactory;
 use antlr_rust::token::Token;
@@ -603,7 +604,11 @@ impl Compiler {
         if native.name == "input" {
             for (i, expr) in argumentsList.as_ref().unwrap().conditionalExpression_all().iter().enumerate() {
                 if i == 0 {
-                    let variable_identifier = argument_text(argumentsList.as_ref().unwrap().conditionalExpression_all().get(0).unwrap());
+                    let mut variable_identifier = argument_text(expr);
+                    if Self::array_element(expr.clone()).is_some() {
+                        // The host reads the type at the end of the name: ".@a$" for .@a$[3]
+                        variable_identifier.truncate(variable_identifier.find('[').unwrap());
+                    }
                     let constant_reference = self.current_chunk().add_constant(Constant::String(variable_identifier));
                     self.current_chunk().emit_op_code(OpCode::LoadConstant(constant_reference), self.compilation_details_from_context(node));
                 } else {
@@ -705,11 +710,32 @@ impl Compiler {
         if native.name == "close" {
             self.current_chunk().emit_op_code(OpCode::End, self.compilation_details_from_context(node));
         } else if native.name == "input" {
-            let variable_identifier = argument_text(argumentsList.as_ref().unwrap().conditionalExpression_all().get(0).unwrap());
+            let argument = argumentsList.as_ref().unwrap().conditionalExpression(0).unwrap();
+            if let Some(array_element) = Self::array_element(argument.clone()) {
+                self.store_variable(node, Self::build_variable(&array_element), false);
+                self.visit_conditionalExpression(array_element.conditionalExpression().as_ref().unwrap());
+                self.type_checker.pop_current_expression_types();
+                self.current_chunk().emit_op_code(ArrayStore, self.compilation_details_from_context(node));
+                return;
+            }
+            let variable_identifier = argument_text(&argument);
             let constant_reference = self.current_chunk().add_constant(Constant::String(variable_identifier.clone()));
             let variable = Variable::from_string(&variable_identifier);
             self.current_chunk().add_dynamically_defined_variable(Vm::calculate_hash(&variable));
             self.current_chunk().emit_op_code(OpCode::AssignVariable(constant_reference), self.compilation_details_from_context(node));
+        }
+    }
+
+    // The variable of an argument that is only an array element, e.g: .@a[3] or (.@a[3])
+    fn array_element<'input>(argument: Rc<ConditionalExpressionContextAll<'input>>) -> Option<Rc<VariableContextAll<'input>>> {
+        let mut node: Rc<dyn RathenaScriptLangParserContext<'input> + 'input> = argument;
+        loop {
+            node = match node.downcast_rc::<VariableContextAll>() {
+                Ok(variable) => return Some(variable).filter(|variable| variable.LeftBracket().is_some()),
+                Err(node) if node.get_child_count() == 1 => node.get_child(0)?,
+                Err(node) if node.get_child_count() == 3 && node.get_child(0)?.get_text() == "(" => node.get_child(1)?,
+                Err(_) => return None,
+            };
         }
     }
 
