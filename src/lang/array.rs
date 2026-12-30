@@ -70,7 +70,8 @@ impl Array {
         where F: Fn(Self, usize, usize)
     {
         let len = self.len();
-        let end = count.min(len);
+        let end = index.saturating_add(count).min(len);
+        let index = index.min(end);
         self.values.write().unwrap().drain(index..end);
         if let Some(callback) = callback {
             callback(self.clone(), index, end);

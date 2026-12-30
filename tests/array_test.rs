@@ -195,6 +195,34 @@ fn deletearray() {
 }
 
 #[test]
+fn deletearray_from_the_middle_of_an_array() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    setarray .@a$[0], "1", "2", "3", "4", "5";
+    deletearray(.@a$[1], 3);
+    vm_dump_var("a", implode(.@a$, "|"));
+    setarray .@b$[0], "1", "2", "3", "4", "5";
+    deletearray .@b$[3], 1;
+    vm_dump_var("b", implode(.@b$, "|"));
+    setarray .@c$[0], "1", "2", "3", "4", "5";
+    deletearray .@c$[2], 10;
+    deletearray .@c$[7], 2;
+    vm_dump_var("c", implode(.@c$, "|"));
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(String::from("1|5"), events.lock().unwrap().get("a").unwrap().value.string_value().unwrap().clone());
+    assert_eq!(String::from("1|2|3|5"), events.lock().unwrap().get("b").unwrap().value.string_value().unwrap().clone());
+    assert_eq!(String::from("1|2"), events.lock().unwrap().get("c").unwrap().value.string_value().unwrap().clone());
+}
+
+#[test]
 fn inarray() {
     // Given
     let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
