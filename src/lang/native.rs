@@ -659,9 +659,9 @@ fn implode(thread: &Thread, arguments: &[Value]) -> Result<(), RuntimeError> {
 
 fn getarg(thread: &Thread, call_frame: &CallFrame, arguments: &Vec<Value>) -> Result<(), RuntimeError> {
     let index = arguments[0].number_value().map_err(|err| thread.new_runtime_from_temporary(err, "getarg first argument should be number of argument"))? as usize;
-    if arguments.len() == 1 && index > (call_frame.arguments_count - 1) {
-        return Err(RuntimeError::new_string(thread.current_source_line.clone(), thread.stack_traces.clone(), format!("Can't call getarg({}) which is greater than number of arguments provided: {}. Maximum allow index is {}. Consider calling getarg with a default value: getarg({}, DEFAULT_VALUE)", index, call_frame.arguments_count, call_frame.arguments_count - 1, index)));
-    } else if arguments.len() == 2 && index > (call_frame.arguments_count - 1) {
+    if arguments.len() == 1 && index >= call_frame.arguments_count {
+        return Err(RuntimeError::new_string(thread.current_source_line.clone(), thread.stack_traces.clone(), format!("Can't call getarg({}) which is greater than number of arguments provided: {}. Maximum allow index is {}. Consider calling getarg with a default value: getarg({}, DEFAULT_VALUE)", index, call_frame.arguments_count, call_frame.arguments_count as isize - 1, index)));
+    } else if arguments.len() == 2 && index >= call_frame.arguments_count {
         let value = arguments[1].clone();
         let reference = thread.vm.add_in_constant_pool(value);
         thread.stack.push(StackEntry::ConstantPoolReference(reference));

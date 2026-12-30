@@ -1436,6 +1436,7 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
 
             let for_next_pass_index = self.current_chunk().next_op_code_index();
             if for_condition.forExpression().is_some() {
+                self.type_checker.reset_state(); // Types left by the loop body
                 self.visit_forExpression(for_condition.forExpression().as_ref().unwrap());
             }
             let block_state = self.current_chunk().drop_block_state();

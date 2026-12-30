@@ -627,3 +627,31 @@ fn missing_right_curly_should_be_a_compilation_error() {
     assert!(matches!(errors[0].error_type, CompilationErrorType::Syntax));
     assert!(errors[0].message().ends_with(".\n_MainScript 3:0.\nl3\t\n\t^\n"));
 }
+
+#[test]
+fn a_call_keeps_the_types_found_before_it() {
+    // Given
+    let script = r#".@a$ = pow(2, 3) + ("x");
+.@b = pow(2, 3) + ("x");
+"#;
+    // When
+    let result = compile_script(script, compiler::DebugFlag::None.value());
+    // Then
+    assert_eq!(true, result.is_err());
+    assert_eq!(1, result.as_ref().err().unwrap().len());
+    assert_eq!("Variable \".@b\" is declared as a Number but is assigned with a String.\n_MainScript 3:0.\nl3\t.@b = pow(2, 3) + (\"x\");\n\t^^^\n", result.as_ref().err().unwrap().get(0).unwrap().message());
+}
+
+#[test]
+fn for_increment_ignores_the_types_of_the_loop_body() {
+    // Given
+    let script = r#"
+    for (.@i = 0; .@i < 3; .@i += 1) {
+        strtoupper("x");
+    }
+    "#;
+    // When
+    let result = compile_script(script, compiler::DebugFlag::None.value());
+    // Then
+    assert_eq!(true, result.is_ok(), "{:?}", result.err());
+}

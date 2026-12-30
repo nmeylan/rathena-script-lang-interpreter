@@ -101,7 +101,7 @@ impl TypeChecker {
     }
 
     pub fn remove_type(&mut self, count: usize) {
-        for _i in 0..=count {
+        for _i in 0..count {
             self.current_expression_types.pop();
         }
     }

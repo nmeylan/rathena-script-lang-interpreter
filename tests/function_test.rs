@@ -407,3 +407,27 @@ fn nested_function_call_with_expression_in_args_2() {
     // Then
     assert_eq!(12, events.lock().unwrap().get("a").unwrap().value.number_value().unwrap().clone());
 }
+#[test]
+fn getarg_with_a_function_call_as_default() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    let classes = compile_script(r#"
+    vm_dump_var("a", my_func());
+    vm_dump_var("b", my_func(5));
+    function my_func {
+        return getarg(0, default_value());
+    }
+    function default_value {
+        return 7;
+    }
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(7, events.lock().unwrap().get("a").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(5, events.lock().unwrap().get("b").unwrap().value.number_value().unwrap().clone());
+}
