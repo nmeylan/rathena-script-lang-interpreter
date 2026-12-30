@@ -16,6 +16,7 @@ use antlr_rust::InputStream;
 use antlr_rust::Parser;
 use antlr_rust::parser_rule_context::ParserRuleContext;
 use antlr_rust::recognizer::Recognizer;
+use antlr_rust::rule_context::RuleContext;
 use antlr_rust::token_factory::TokenFactory;
 use antlr_rust::token::Token;
 use antlr_rust::tree::{ParseTree, ParseTreeVisitor, Tree};
@@ -1697,8 +1698,9 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
         if ctx.Script().is_some() {
             self.compile_global_function(function_name, details, ctx.compoundStatement().as_ref().unwrap());
         } else {
-            // The script function of the enclosing function, 0 without enclosing function
-            let script_function_index = if self.current_class().functions().is_empty() { 0 } else { self.current_declared_function().script_function_index() };
+            // The script function of the enclosing function; a function written at the top level of the global class is its own script function
+            let is_global_top_level = self.state.current_declared_class == 0 && ctx.get_parent_ctx().is_some_and(|parent| parent.get_rule_index() == RULE_externalDeclaration);
+            let script_function_index = if is_global_top_level { self.current_class().functions().len() } else { self.current_declared_function().script_function_index() };
             self.compile_function(function_name, details, ctx.compoundStatement().as_ref().unwrap(), script_function_index);
         }
     }
