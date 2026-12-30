@@ -6,7 +6,7 @@ use rathena_script_lang_interpreter::lang::compiler;
 
 
 use rathena_script_lang_interpreter::lang::vm::{DebugFlag, Vm};
-use crate::common::{compile_script, Event, VmHook};
+use crate::common::{compile, compile_script, Event, VmHook};
 
 mod common;
 
@@ -204,4 +204,48 @@ fn callsub_with_return() {
     assert_eq!(0, events.lock().unwrap().get("a").unwrap().value.number_value().unwrap().clone());
     assert_eq!(true, events.lock().unwrap().get("b").is_none());
     assert_eq!(2, events.lock().unwrap().get("c").unwrap().value.number_value().unwrap().clone());
+}
+#[test]
+fn hook_label_after_one_op_code_is_run() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let classes = compile(r#"
+    - script My class -1, {
+        end;
+        OnInit:
+            vm_dump_var("init", 1);
+            end;
+    }
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm, classes, Box::new(&vm_hook));
+    // Then
+    assert_eq!(1, events.lock().unwrap().get("init").unwrap().value.number_value().unwrap().clone());
+}
+
+#[test]
+fn hook_label_ending_with_an_if_without_end() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let classes = compile(r#"
+    - script My class -1, {
+        vm_dump_var("main", 1);
+        end;
+        OnInit:
+            .@a = 1;
+            if (.@a == 1)
+                vm_dump_var("init", 1);
+    }
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm, classes, Box::new(&vm_hook));
+    // Then
+    assert_eq!(1, events.lock().unwrap().get("init").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(true, events.lock().unwrap().get("main").is_none());
 }

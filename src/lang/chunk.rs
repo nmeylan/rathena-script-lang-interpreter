@@ -314,6 +314,9 @@ impl Chunk {
         self.op_codes.borrow().len() - 1
     }
 
+    // Unlike last_op_code_index() + 1, it is right when the chunk is empty
+    pub fn next_op_code_index(&self) -> usize { self.op_codes.borrow().len() }
+
     pub fn set_op_code_at(&self, index: usize, op_code: OpCode) {
         self.op_codes.borrow_mut()[index] = op_code;
     }

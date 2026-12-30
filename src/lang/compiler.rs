@@ -288,7 +288,7 @@ impl Compiler {
                 // To know if we are inside a if or not
                 match op_code {
                     OpCode::If(i) => {
-                        if mem::discriminant(&main_function.chunk.op_codes.borrow()[i]) == mem::discriminant(&OpCode::Else) {
+                        if matches!(main_function.chunk.op_codes.borrow().get(i), Some(OpCode::Else)) {
                             if let OpCode::Jump(j) = main_function.chunk.op_codes.borrow()[i - 1].clone() {
                                 end_if_indexes.push(j);
                             }
@@ -1248,7 +1248,7 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
                                             label_name, self.current_declared_function().name));
                 return;
             }
-            let label_start_index = if self.current_chunk().last_op_code_index() > 0 { self.current_chunk().last_op_code_index() + 1 } else { 0 };
+            let label_start_index = self.current_chunk().next_op_code_index();
             self.visit_children(ctx);
             let label_end_index = self.current_chunk().last_op_code_index() + 1;
             self.current_declared_function().insert_label(Label {
