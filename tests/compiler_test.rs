@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 use rathena_script_lang_interpreter::lang::chunk::ClassFile;
 use rathena_script_lang_interpreter::lang::compiler;
 use rathena_script_lang_interpreter::lang::compiler::{Compiler, DebugFlag};
+use rathena_script_lang_interpreter::lang::error::CompilationErrorType;
 use rathena_script_lang_interpreter::lang::vm::Vm;
 use crate::common::{compile, compile_script, Event, VmHook};
 
@@ -597,4 +598,32 @@ fn serialization_deserialization() {
     assert_eq!(String::from("variable in label 2"), events.lock().unwrap().get("c").unwrap().value.string_value().unwrap().clone());
     assert_eq!(true, events.lock().unwrap().get("d").is_none());
     assert_eq!(String::from("the end"), events.lock().unwrap().get("endd").unwrap().value.string_value().unwrap().clone());
+}
+#[test]
+fn syntax_error_should_be_a_compilation_error() {
+    // Given
+    let script = r#"
+    .@a = ;
+    "#;
+    // When
+    let result = compile_script(script, compiler::DebugFlag::None.value());
+    // Then
+    let errors = result.err().unwrap();
+    assert_eq!(1, errors.len());
+    assert!(matches!(errors[0].error_type, CompilationErrorType::Syntax));
+    assert!(errors[0].message().starts_with("Syntax error: "));
+    assert!(errors[0].message().ends_with(".\n_MainScript 3:10.\nl3\t    .@a = ;\n\t          ^\n"));
+}
+
+#[test]
+fn missing_right_curly_should_be_a_compilation_error() {
+    // Given
+    let script = "- script MyNPC -1, {\n    mes \"hello\";\n";
+    // When
+    let result = compile(script, compiler::DebugFlag::None.value());
+    // Then
+    let errors = result.err().unwrap();
+    assert_eq!(1, errors.len());
+    assert!(matches!(errors[0].error_type, CompilationErrorType::Syntax));
+    assert!(errors[0].message().ends_with(".\n_MainScript 3:0.\nl3\t\n\t^\n"));
 }

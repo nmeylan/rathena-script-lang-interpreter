@@ -12,7 +12,12 @@ use std::path::Path;
 use std::rc::Rc;
 
 use antlr_rust::common_token_stream::CommonTokenStream;
+use antlr_rust::error_listener::ErrorListener;
+use antlr_rust::errors::ANTLRError;
 use antlr_rust::InputStream;
+use antlr_rust::Parser;
+use antlr_rust::recognizer::Recognizer;
+use antlr_rust::token_factory::TokenFactory;
 use antlr_rust::token::Token;
 use antlr_rust::tree::{ParseTree, ParseTreeVisitor, Tree};
 use serde::{Deserialize, Serialize};
@@ -123,6 +128,39 @@ impl Display for CompilationDetail {
     }
 }
 
+/// Line from 1 and column from 0, as in the tokens
+#[derive(Clone)]
+pub(crate) struct SyntaxError {
+    line: usize,
+    column: usize,
+    message: String,
+}
+
+#[derive(Clone, Default)]
+struct SyntaxErrorListener(Rc<RefCell<Vec<SyntaxError>>>);
+
+impl<'input, T: Recognizer<'input>> ErrorListener<'input, T> for SyntaxErrorListener {
+    fn syntax_error(&self, _recognizer: &T, _offending_symbol: Option<&<T::TF as TokenFactory<'input>>::Inner>,
+                    line: isize, column: isize, msg: &str, _error: Option<&ANTLRError>) {
+        self.0.borrow_mut().push(SyntaxError { line: line as usize, column: column as usize, message: msg.to_string() });
+    }
+}
+
+/// The tree of a script with syntax errors is incomplete: only the errors are returned.
+pub(crate) fn parse(script: &str) -> Result<Rc<CompilationUnitContextAll<'_>>, Vec<SyntaxError>> {
+    let listener = SyntaxErrorListener::default();
+    let mut lexer = RathenaScriptLangLexer::new(InputStream::new(script));
+    lexer.remove_error_listeners();
+    lexer.add_error_listener(Box::new(listener.clone()));
+    let token_stream = CommonTokenStream::new(lexer);
+    let mut parser = RathenaScriptLangParser::new(token_stream);
+    parser.remove_error_listeners();
+    parser.add_error_listener(Box::new(listener.clone()));
+    let tree = parser.compilationUnit();
+    let syntax_errors = listener.0.take();
+    if syntax_errors.is_empty() { Ok(tree.unwrap()) } else { Err(syntax_errors) }
+}
+
 impl Compiler {
     pub fn new(file_name: String, script: String, native_function_list_file_path: &str, debug_flag: u64) -> Self {
         let mut native_functions: Vec<NativeFunction> = NATIVE_FUNCTIONS.to_vec().iter()
@@ -173,11 +211,7 @@ impl Compiler {
 
     pub fn compile_content_and_keep_state(&mut self, file_content: String) {
         self.script_lines = file_content.split('\n').map(|l| l.to_string()).collect::<Vec<String>>();
-        let lexer = RathenaScriptLangLexer::new(InputStream::new(file_content.as_str()));
-        let token_stream = CommonTokenStream::new(lexer);
-        let mut parser = RathenaScriptLangParser::new(token_stream);
-        let tree = parser.compilationUnit();
-        self.visit_compilationUnit(tree.as_ref().unwrap());
+        self.parse_and_visit(file_content.as_str());
     }
 
     pub fn end_compilation(&mut self) -> (Vec<ClassFile>, HashMap<String, Vec<CompilationError>>) {
@@ -194,12 +228,7 @@ impl Compiler {
 
     pub fn compile(name: String, script: &str, native_function_list_file_path: &str, debug_flag: u64) -> Result<Vec<ClassFile>, Vec<CompilationError>> {
         let mut compiler = Compiler::new(name, script.to_string(), native_function_list_file_path, debug_flag);
-        let lexer = RathenaScriptLangLexer::new(InputStream::new(script));
-        let token_stream = CommonTokenStream::new(lexer);
-        let mut parser = RathenaScriptLangParser::new(token_stream);
-        let tree = parser.compilationUnit();
-        // println!("{}", tree.unwrap().to_string_tree(&parser));
-        compiler.visit_compilationUnit(tree.as_ref().unwrap());
+        compiler.parse_and_visit(script);
 
         for class in compiler.classes.iter() {
             Self::add_hook_functions(class);
@@ -348,7 +377,7 @@ impl Compiler {
             message,
             details: self.compilation_details_from_context(node),
         };
-        self.insert_error(self.current_class(), error);
+        self.insert_error(&self.current_class().name, error);
     }
 
     fn register_error_with_details_class(&self, class: &ClassFile, error_type: CompilationErrorType, details: CompilationDetail, message: String) {
@@ -357,15 +386,40 @@ impl Compiler {
             message,
             details,
         };
-        self.insert_error(class, error);
+        self.insert_error(&class.name, error);
     }
 
-    fn insert_error(&self, class: &ClassFile, error: CompilationError) {
-        let mut errors_ref_mut = self.errors.borrow_mut();
-        if !errors_ref_mut.contains_key(&class.name) {
-            errors_ref_mut.insert(class.name.clone(), vec![]);
+    fn parse_and_visit(&mut self, script: &str) {
+        match parse(script) {
+            Ok(tree) => self.visit_compilationUnit(&tree),
+            Err(syntax_errors) => self.register_syntax_errors(&self.file_name, syntax_errors),
         }
-        errors_ref_mut.get_mut(&class.name).unwrap().push(error);
+    }
+
+    fn register_syntax_errors(&self, error_key: &str, syntax_errors: Vec<SyntaxError>) {
+        for syntax_error in syntax_errors {
+            let error = CompilationError {
+                error_type: CompilationErrorType::Syntax,
+                message: format!("Syntax error: {}.", syntax_error.message),
+                details: self.compilation_details_from_position(syntax_error.line, syntax_error.column),
+            };
+            self.insert_error(error_key, error);
+        }
+    }
+
+    fn insert_error(&self, error_key: &str, error: CompilationError) {
+        self.errors.borrow_mut().entry(error_key.to_string()).or_default().push(error);
+    }
+
+    fn compilation_details_from_position(&self, line: usize, column: usize) -> CompilationDetail {
+        CompilationDetail {
+            file_name: self.file_name.to_string(),
+            start_line: line,
+            start_column: column,
+            end_line: line,
+            end_column: column,
+            text: self.script_lines[line - 1].clone(),
+        }
     }
 
     fn compilation_details_from_context<'input>(&self, node: &(dyn RathenaScriptLangParserContext<'input> + 'input)) -> CompilationDetail {

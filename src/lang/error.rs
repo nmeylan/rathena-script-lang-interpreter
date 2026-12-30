@@ -15,6 +15,7 @@ pub struct CompilationError {
 #[derive(Debug)]
 pub enum CompilationErrorType {
     Generic,
+    Syntax,
     UndefinedVariable,
     UndefinedFunction,
     FunctionAlreadyDefined,

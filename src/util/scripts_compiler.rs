@@ -5,18 +5,15 @@ use std::io::{BufReader, Read};
 use std::mem;
 use std::path::Path;
 
-use antlr_rust::common_token_stream::CommonTokenStream;
-use antlr_rust::InputStream;
 use antlr_rust::parser_rule_context::ParserRuleContext;
 use antlr_rust::token::Token;
 use antlr_rust::tree::{ParseTree, ParseTreeVisitor, Tree};
 
 use crate::lang::value::Value;
 use crate::lang::chunk::ClassFile;
-use crate::lang::compiler::{Compiler, parse_number};
+use crate::lang::compiler::{Compiler, parse, parse_number};
 use crate::lang::error::CompilationError;
-use crate::parser::rathenascriptlanglexer::RathenaScriptLangLexer;
-use crate::parser::rathenascriptlangparser::{NpcInitializationContext, NpcInitializationContextAttrs, NpcShopDiscountContextAttrs, NpcShopItemContextAttrs, NpcShopPriceContextAttrs, RathenaScriptLangParser, RathenaScriptLangParserContextType, ScriptDirContextAttrs, ScriptInitializationContext, ScriptInitializationContextAttrs, ScriptSpriteContextAttrs, ScriptXPosContextAttrs, ScriptYPosContextAttrs};
+use crate::parser::rathenascriptlangparser::{NpcInitializationContext, NpcInitializationContextAttrs, NpcShopDiscountContextAttrs, NpcShopItemContextAttrs, NpcShopPriceContextAttrs, RathenaScriptLangParserContextType, ScriptDirContextAttrs, ScriptInitializationContext, ScriptInitializationContextAttrs, ScriptSpriteContextAttrs, ScriptXPosContextAttrs, ScriptYPosContextAttrs};
 use crate::parser::rathenascriptlangvisitor::RathenaScriptLangVisitor;
 
 pub struct Script {
@@ -71,12 +68,11 @@ pub fn visit(path: &Path) -> Vec<Script> {
     let mut reader = BufReader::new(file);
     let mut file_content = String::new();
     reader.read_to_string(&mut file_content).unwrap();
-    let lexer = RathenaScriptLangLexer::new(InputStream::new(file_content.as_str()));
-    let token_stream = CommonTokenStream::new(lexer);
-    let mut parser = RathenaScriptLangParser::new(token_stream);
-    let tree = parser.compilationUnit();
+    let Ok(tree) = parse(&file_content) else {
+        return vec![]; // the compiler reports the syntax errors
+    };
     let mut script_visitor = ScriptVisitor { scripts: vec![], file_content: file_content.split('\n').map(|l| l.to_string()).collect::<Vec<String>>() };
-    script_visitor.visit_compilationUnit(tree.as_ref().unwrap());
+    script_visitor.visit_compilationUnit(&tree);
     mem::take(&mut script_visitor.scripts)
 }
 

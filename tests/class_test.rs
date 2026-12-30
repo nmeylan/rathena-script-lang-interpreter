@@ -335,10 +335,10 @@ fn getvariableofnpc_when_npc_exist() {
     }
 
     - script My NPC2 -1, {
-        vm_dump_var("npc_1_value", getvariableofnpc(.value, "MyNPC1");
+        vm_dump_var("npc_1_value", getvariableofnpc(.value, "MyNPC1"));
         // vm_dump_var("npc_1_value_getd", getvariableofnpc(getd(".value"), "MyNPC1");
-        vm_dump_var("array1", getvariableofnpc(.array$[0], "MyNPC1");
-        vm_dump_var("array2", getvariableofnpc(.array$[1], "MyNPC1");
+        vm_dump_var("array1", getvariableofnpc(.array$[0], "MyNPC1"));
+        vm_dump_var("array2", getvariableofnpc(.array$[1], "MyNPC1"));
     }
     "#, compiler::DebugFlag::None.value()).unwrap();
     let events_clone = events.clone();
