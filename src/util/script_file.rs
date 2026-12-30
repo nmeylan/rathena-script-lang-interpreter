@@ -7,11 +7,12 @@ pub(crate) struct Declaration<'a> {
     pub kind: DeclarationKind<'a>,
 }
 
-/// `location` is None for a floating npc: "-" instead of a map
-pub(crate) enum DeclarationKind<'a> {
-    Function { name: &'a str, body: Body<'a> },
+/// `location` is None for a floating npc: "-" instead of a map.
+/// `B` is the body, or the index of its left curly in the line when only the header is read.
+pub(crate) enum DeclarationKind<'a, B = Body<'a>> {
+    Function { name: &'a str, body: B },
     /// `state` is the text after "script", e.g. "(CLOAKED)"
-    Script { location: Option<Location<'a>>, state: &'a str, name: &'a str, sprite: &'a str, body: Body<'a> },
+    Script { location: Option<Location<'a>>, state: &'a str, name: &'a str, sprite: &'a str, body: B },
     Duplicate { location: Option<Location<'a>>, source: &'a str, name: &'a str, sprite: &'a str },
     /// `items` is the text after the sprite, e.g. "yes,501:-1,502:50"
     Shop { location: Option<Location<'a>>, name: &'a str, sprite: &'a str, items: &'a str },
@@ -88,6 +89,18 @@ fn body_text_start(content: &str, body: &Body) -> usize {
 
 /// `start` is the index of `line` in `content`
 fn declaration_kind<'a>(content: &'a str, start: usize, line: &'a str) -> DeclarationKind<'a> {
+    match header_kind(line) {
+        DeclarationKind::Function { name, body: curly } => DeclarationKind::Function { name, body: body(content, start + curly) },
+        DeclarationKind::Script { location, state, name, sprite, body: curly } => DeclarationKind::Script { location, state, name, sprite, body: body(content, start + curly) },
+        DeclarationKind::Duplicate { location, source, name, sprite } => DeclarationKind::Duplicate { location, source, name, sprite },
+        DeclarationKind::Shop { location, name, sprite, items } => DeclarationKind::Shop { location, name, sprite, items },
+        DeclarationKind::MapLine => DeclarationKind::MapLine,
+        DeclarationKind::Unknown => DeclarationKind::Unknown,
+    }
+}
+
+/// The kind of a line, with the index of the left curly of its body in the line: the body is not read
+fn header_kind(line: &str) -> DeclarationKind<'_, usize> {
     let fields = line.splitn(4, '\t').collect::<Vec<&str>>();
     if fields.len() < 3 {
         return DeclarationKind::Unknown;
@@ -103,10 +116,10 @@ fn declaration_kind<'a>(content: &'a str, start: usize, line: &'a str) -> Declar
     if w2_lowercase.starts_with("warp") || ["monster", "boss_monster", "cashshop", "itemshop", "pointshop", "marketshop"].contains(&w2_lowercase.as_str()) {
         return DeclarationKind::MapLine;
     }
-    let w4_start = start + (w4.as_ptr() as usize - line.as_ptr() as usize);
+    let w4_start = w4.as_ptr() as usize - line.as_ptr() as usize;
     if w1.eq_ignore_ascii_case("function") {
         if w2_lowercase == "script" && w4.starts_with('{') {
-            return DeclarationKind::Function { name: w3, body: body(content, w4_start) };
+            return DeclarationKind::Function { name: w3, body: w4_start };
         }
         return DeclarationKind::Unknown;
     }
@@ -127,7 +140,7 @@ fn declaration_kind<'a>(content: &'a str, start: usize, line: &'a str) -> Declar
             w4[curly..].starts_with('{').then_some(curly)
         });
         return match curly {
-            Some(curly) => DeclarationKind::Script { location, state: &w2[6..], name: w3, sprite, body: body(content, w4_start + curly) },
+            Some(curly) => DeclarationKind::Script { location, state: &w2[6..], name: w3, sprite, body: w4_start + curly },
             None => DeclarationKind::Unknown,
         };
     }
@@ -138,7 +151,14 @@ fn declaration_kind<'a>(content: &'a str, start: usize, line: &'a str) -> Declar
         };
     }
     if w2_lowercase == "shop" {
-        let items = w4.split_once(',').map_or("", |(_, items)| items);
+        // As rAthena: a comma after the sprite, then a discount (yes, no, or a number as before) or an item
+        let Some((_, items)) = w4.split_once(',') else {
+            return DeclarationKind::Unknown;
+        };
+        let first_item = items.split(',').next().unwrap().trim();
+        if !first_item.contains(':') && !first_item.eq_ignore_ascii_case("yes") && !first_item.eq_ignore_ascii_case("no") && first_item.parse::<i32>().is_err() {
+            return DeclarationKind::Unknown;
+        }
         return DeclarationKind::Shop { location, name: w3, sprite, items };
     }
     DeclarationKind::Unknown
@@ -187,7 +207,7 @@ fn body_end(content: &str, start: usize) -> usize {
 fn is_header(content: &str, start: usize) -> bool {
     let line_end = content[start..].find('\n').map_or(content.len(), |index| start + index);
     let line = content[start..line_end].strip_suffix('\r').unwrap_or(&content[start..line_end]);
-    matches!(declaration_kind(content, start, line), DeclarationKind::Function { .. } | DeclarationKind::Script { .. })
+    matches!(header_kind(line), DeclarationKind::Function { .. } | DeclarationKind::Script { .. })
 }
 
 /// Index of the right quote of the string at `start`, or of the last byte before the end of the line: a string ends at the end of the line

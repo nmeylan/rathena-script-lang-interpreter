@@ -88,7 +88,7 @@ fn syntax_error_rejects_only_its_npc() {
     let path = write_script_file("syntax_error_in_npc.txt", br#"prontera,1,1,4	script	First	111,{
     close;
 }
-prontera,2,2,4	script	Broken	111,{
+prontera,2,2,4	script	Broken	111,{ mes 1 1;
     mes "a";
 prontera,3,3,4	script	Last	111,{
     close;
@@ -98,9 +98,10 @@ prontera,3,3,4	script	Last	111,{
     let (scripts, classes, errors) = scripts_compiler::compile(vec![path.to_str().unwrap().to_string()], "native_functions_list.txt", 0);
     // Then
     assert_eq!(vec!["Broken"], errors.keys().collect::<Vec<&String>>());
-    let error = &errors.get("Broken").unwrap()[0];
-    assert!(matches!(error.error_type, CompilationErrorType::Syntax), "{:?}", error);
-    assert_eq!((6, 0), (error.details.start_line, error.details.start_column), "{:?}", error);
+    let broken_errors = errors.get("Broken").unwrap();
+    assert!(broken_errors.iter().all(|error| matches!(error.error_type, CompilationErrorType::Syntax)), "{:?}", broken_errors);
+    // On the header line, and at the end of the body
+    assert_eq!(vec![(4, 41), (6, 0)], broken_errors.iter().map(|error| (error.details.start_line, error.details.start_column)).collect::<Vec<(usize, usize)>>(), "{:?}", broken_errors);
     assert_eq!(vec!["_Global", "First", "Last", "ErrorScript"], classes.iter().map(|class| class.name.as_str()).collect::<Vec<&str>>());
     assert_eq!(vec!["First", "ErrorScript", "Last"], scripts.iter().map(|script| script.class_name.as_str()).collect::<Vec<&str>>());
 }
