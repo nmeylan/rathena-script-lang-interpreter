@@ -587,3 +587,159 @@ fn copyarray_on_itself_and_with_elements_never_set() {
     assert_eq!("x", string("k"));
     assert_eq!(1, number("k_size"));
 }
+
+#[test]
+fn element_never_set_in_a_filled_array() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    function Return_arg {
+        return getarg(0);
+    }
+    function Return_hole {
+        .@r[1] = 5;
+        return .@r[0];
+    }
+    .@a[2] = 7;
+    .@s$[2] = "x";
+    .n[2] = 7;
+    .@operator = .@a[0] + 1;
+    .@concat$ = .@s$[0] + "y";
+    if (.@a[1] == 0 && .@s$[5] == "") .@condition = 1;
+    switch (.@a[9]) {
+        case 0: .@switch = 1; break;
+        default: .@switch = 2;
+    }
+    .@assign = .@a[0];
+    .@assign_s$ = .@s$[1];
+    .@b[0] = .@a[1];
+    .@return = Return_hole();
+    .@getarg = Return_arg(.@a[1]);
+    .@getarg_s$ = Return_arg(.@s$[0]);
+    .@pow = pow(.@a[0], 2);
+    .@a[5] += 1;
+    .@element = getelementofarray(.@a, 0);
+    setarray .@c[0], 1, .@a[6], 2;
+    vm_dump_var("operator", .@operator);
+    vm_dump_var("concat", .@concat$);
+    vm_dump_var("condition", .@condition);
+    vm_dump_var("switch", .@switch);
+    vm_dump_var("assign", .@assign);
+    vm_dump_var("assign_s", .@assign_s$);
+    vm_dump_var("array_store", .@b[0]);
+    vm_dump_var("return", .@return);
+    vm_dump_var("getarg", .@getarg);
+    vm_dump_var("getarg_s", .@getarg_s$);
+    vm_dump_var("pow", .@pow);
+    vm_dump_var("compound", .@a[5]);
+    vm_dump_var("element", .@element);
+    vm_dump_var("setarray_size", getarraysize(.@c));
+    vm_dump_var("setarray_1", .@c[1]);
+    vm_dump_var("setarray_2", .@c[2]);
+    vm_dump_var("host", .@a[3]);
+    vm_dump_var("host_s", .@s$[3]);
+    vm_dump_var("getd", getd(".@a[10]"));
+    vm_dump_var("getvariableofnpc", getvariableofnpc(.n[5], "_MainScript"));
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    let string = |name: &str| events.lock().unwrap().get(name).unwrap().value.string_value().unwrap().clone();
+    let number = |name: &str| events.lock().unwrap().get(name).unwrap().value.number_value().unwrap();
+    assert_eq!(1, number("operator"));
+    assert_eq!("y", string("concat"));
+    assert_eq!(1, number("condition"));
+    assert_eq!(1, number("switch"));
+    assert_eq!(0, number("assign"));
+    assert_eq!("", string("assign_s"));
+    assert_eq!(0, number("array_store"));
+    assert_eq!(0, number("return"));
+    assert_eq!(0, number("getarg"));
+    assert_eq!("", string("getarg_s"));
+    assert_eq!(0, number("pow"));
+    assert_eq!(1, number("compound"));
+    assert_eq!(0, number("element"));
+    assert_eq!(3, number("setarray_size"));
+    assert_eq!(0, number("setarray_1"));
+    assert_eq!(2, number("setarray_2"));
+    assert_eq!(0, number("host"));
+    assert!(!events.lock().unwrap().get("host").unwrap().value.is_empty());
+    assert_eq!("", string("host_s"));
+    assert_eq!(0, number("getd"));
+    assert_eq!(0, number("getvariableofnpc"));
+}
+
+#[test]
+fn element_of_an_array_never_filled() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    if (0) {
+        setarray .@l[0], 1;
+        setarray .@ls$[0], "a";
+        setarray .n[0], 1;
+        setarray 'i$[0], "a";
+        setarray $g[0], 1;
+    }
+    vm_dump_var("local", .@l[0]);
+    vm_dump_var("local_s", .@ls$[3]);
+    vm_dump_var("npc", .n[1]);
+    vm_dump_var("instance", 'i$[0]);
+    vm_dump_var("global", $g[0]);
+    vm_dump_var("getd_local", getd(".@l[2]"));
+    vm_dump_var("getd_npc", getd(".n[0]"));
+    vm_dump_var("getd_instance", getd("'i$[1]"));
+    vm_dump_var("getd_global", getd("$g[0]"));
+    vm_dump_var("getvariableofnpc", getvariableofnpc(.n[0], "_MainScript"));
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    let string = |name: &str| events.lock().unwrap().get(name).unwrap().value.string_value().unwrap().clone();
+    let number = |name: &str| events.lock().unwrap().get(name).unwrap().value.number_value().unwrap();
+    assert_eq!(0, number("local"));
+    assert_eq!("", string("local_s"));
+    assert_eq!(0, number("npc"));
+    assert_eq!("", string("instance"));
+    assert_eq!(0, number("global"));
+    assert_eq!(0, number("getd_local"));
+    assert_eq!(0, number("getd_npc"));
+    assert_eq!("", string("getd_instance"));
+    assert_eq!(0, number("getd_global"));
+    assert_eq!(0, number("getvariableofnpc"));
+}
+
+#[test]
+fn negative_array_index_is_a_runtime_error() {
+    // Given
+    let negative = "Array index should not be negative: -1";
+    let scripts = [
+        (".@a[0] = 1; .@x = .@a[-1];", negative),
+        (".@a[0] = 1; .@b[0] = .@a[-1];", negative),
+        (".@a[0] = 1; if (.@a[-1] == 0) end;", negative),
+        ("if (0) setarray .@a[0], 1; .@x = .@a[-1];", negative),
+        (".@a[0] = 1; setarray .@b[0], 1, .@a[-1];", negative),
+        (".@a[-1] = 1;", negative),
+        (".@a[0] = 1; .@a[-1] += 1;", negative),
+        ("setarray .@a[-1], 1, 2;", negative),
+        (".@a[0] = 1; .@x = getd(\".@a[-1]\");", "Array index of .@a[-1] should be a number and not negative"),
+    ];
+    for (script, expected_message) in scripts {
+        let classes = compile_script(script, compiler::DebugFlag::None.value()).unwrap();
+        let vm = crate::common::setup_vm(DebugFlag::None.value());
+        let vm_hook = VmHook::new( Box::new(|_| {}));
+        Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+        // When
+        let runtime_error = Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).err().unwrap();
+        // Then
+        assert!(runtime_error.to_string().starts_with(expected_message), "{}: {}", script, runtime_error);
+    }
+}

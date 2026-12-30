@@ -194,7 +194,7 @@ pub(crate) fn handle_native_method(thread: &Thread, native: &Native, class: &Cla
 const ARGUMENT_POSITIONS: [&str; 5] = ["first", "second", "third", "fourth", "fifth"];
 
 fn string_argument(thread: &Thread, native: &Native, arguments: &[Value], index: usize) -> Result<String, RuntimeError> {
-    let argument = value_or_default(thread, &arguments[index]);
+    let argument = &arguments[index];
     // A number is converted to text, as in rAthena
     if let Ok(number) = argument.number_value() {
         return Ok(number.to_string());
@@ -204,17 +204,8 @@ fn string_argument(thread: &Thread, native: &Native, arguments: &[Value], index:
 }
 
 fn number_argument(thread: &Thread, native: &Native, arguments: &[Value], index: usize) -> Result<i32, RuntimeError> {
-    value_or_default(thread, &arguments[index]).number_value().map_err(|err|
+    arguments[index].number_value().map_err(|err|
         thread.new_runtime_from_temporary(err, format!("{} {} argument should be a number", native.name, ARGUMENT_POSITIONS[index]).as_str()))
-}
-
-// An array element without value reads as "" or 0
-fn value_or_default(thread: &Thread, argument: &Value) -> Value {
-    if let Value::ArrayEntry(Some((owner_reference, reference, None, _))) = argument {
-        let array = thread.vm.array_from_heap_reference(*owner_reference, *reference).unwrap();
-        return if array.value_type.match_value(&Value::new_empty_string()) { Value::new_string(String::new()) } else { Value::new_number(0) };
-    }
-    argument.clone()
 }
 
 // Same rules as C strtol. Returns the value, limited to i64, and the number of bytes read. None when there is no number or when base is invalid
@@ -452,12 +443,18 @@ fn load_array_index_value(thread: &Thread, class: &Class, instance: &Option<Arc<
         instance.as_ref().unwrap().hash_code()
     } else if mem::discriminant(&variable_from_string.scope) == mem::discriminant(&Scope::Npc) {
         class.hash_code()
-    } else {
+    } else if mem::discriminant(&variable_from_string.scope) == mem::discriminant(&Scope::Local) {
         call_frame.hash_code()
+    } else {
+        variable_reference
     };
-    thread.stack.push(StackEntry::ArrayHeapReference((owner_reference, variable_reference, array_index_from_string(variable_identifier))));
-
-    Ok(())
+    let index = array_index_from_string(thread, variable_identifier)?;
+    thread.load_array_element(owner_reference, variable_reference, index, || match variable_from_string.scope {
+        Scope::Instance => instance.as_ref().unwrap().variables.read().unwrap().get(&variable_reference).cloned(),
+        Scope::Npc => class.get_variable(variable_reference),
+        Scope::Local => call_frame.get_local(variable_reference).cloned(),
+        _ => None
+    })
 }
 
 fn setd(thread: &Thread, class: &Class, instance: &mut Option<Arc<Instance>>, call_frame: &mut CallFrame, arguments: &[Value], arguments_ref: Vec<Option<u64>>, native_method_handler: &&dyn NativeMethodHandler) -> Result<(), RuntimeError> {
@@ -490,7 +487,7 @@ fn setd(thread: &Thread, class: &Class, instance: &mut Option<Arc<Instance>>, ca
     // When it is an array, we simulate ArrayStore OpCode. ArrayStore OpCode contains index for assignment, here we need to retrieve from first argument of "setd"
     if variable.value_ref.borrow().is_array() {
         let array = thread.vm.array_from_heap_reference(owner_reference, variable_reference);
-        let array_index = array_index_from_string(variable_identifier);
+        let array_index = array_index_from_string(thread, variable_identifier)?;
         let array = array.unwrap();
         array.assign(array_index, Some(variable_value.unwrap()), thread.array_update_callback(call_frame, native_method_handler, array.clone(), &class));
         // pop the value and the HeapReference pushed for the assignment
@@ -503,11 +500,12 @@ fn setd(thread: &Thread, class: &Class, instance: &mut Option<Arc<Instance>>, ca
     Ok(())
 }
 
-fn array_index_from_string(variable_identifier: &str) -> usize {
+fn array_index_from_string(thread: &Thread, variable_identifier: &str) -> Result<usize, RuntimeError> {
     let opening_bracket_index = variable_identifier.chars().position(|c| c == '[').unwrap();
     let closing_bracket_index = variable_identifier.chars().position(|c| c == ']').unwrap();
 
-    variable_identifier[opening_bracket_index + 1..closing_bracket_index].parse::<usize>().unwrap()
+    variable_identifier[opening_bracket_index + 1..closing_bracket_index].parse::<usize>()
+        .map_err(|_| thread.new_runtime_error(format!("Array index of {} should be a number and not negative", variable_identifier)))
 }
 
 fn copyarray(thread: &Thread, class: &Class, instance: &mut Option<Arc<Instance>>, call_frame: &mut CallFrame, native_method_handler: &&dyn NativeMethodHandler, arguments: Vec<Value>) -> Result<(), RuntimeError> {
@@ -562,7 +560,7 @@ fn declare_array_from_name(thread: &Thread, class: &Class, instance: &mut Option
     }
     // pop the HeapReference pushed by the declaration and the load
     thread.stack.truncate(stack_len);
-    Ok((owner_reference, variable_reference, array_index_from_string(name)))
+    Ok((owner_reference, variable_reference, array_index_from_string(thread, name)?))
 }
 
 fn inarray(thread: &Thread, arguments: &[Value], arguments_ref: Vec<Option<u64>>) -> Result<(), RuntimeError> {
@@ -634,8 +632,9 @@ fn getelementofarray(thread: &Thread, arguments: &[Value]) -> Result<(), Runtime
         thread.new_runtime_from_temporary(err, "getelementofarray first argument should be array name"))?;
     let index = arguments[1].number_value().map_err(|err| thread.new_runtime_from_temporary(err, "getelementofarray second argument should be array index"))? as usize;
     let array = thread.vm.array_from_heap_reference(owner_reference, reference).unwrap();
-    let reference = array.get(index).map_err(|err| RuntimeError::from_temporary(thread.current_source_line.clone(), thread.stack_traces.clone(), err))?;
-    thread.stack.push(StackEntry::ConstantPoolReference(reference.unwrap()));
+    let reference = array.get(index).map_err(|err| RuntimeError::from_temporary(thread.current_source_line.clone(), thread.stack_traces.clone(), err))?
+        .unwrap_or_else(|| thread.vm.add_in_constant_pool(array.value_type.default_constant().value()));
+    thread.stack.push(StackEntry::ConstantPoolReference(reference));
     Ok(())
 }
 

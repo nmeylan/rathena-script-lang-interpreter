@@ -139,8 +139,8 @@ fn deletearray_global_char_variable_array() {
     assert_eq!(String::from("hello"), events.lock().unwrap().get("a0").unwrap().value.string_value().unwrap().clone());
     assert_eq!(String::from("world"), events.lock().unwrap().get("a1").unwrap().value.string_value().unwrap().clone());
     assert_eq!(0, events.lock().unwrap().get("array_size_after_delete").unwrap().value.number_value().unwrap().clone());
-    assert_eq!(true, events.lock().unwrap().get("a0_after_delete").unwrap().value.is_empty());
-    assert_eq!(true, events.lock().unwrap().get("a1_after_delete").unwrap().value.is_empty());
+    assert_eq!("", events.lock().unwrap().get("a0_after_delete").unwrap().value.string_value().unwrap());
+    assert_eq!("", events.lock().unwrap().get("a1_after_delete").unwrap().value.string_value().unwrap());
 }
 
 
@@ -189,4 +189,24 @@ fn copyarray_to_a_global_array() {
     assert_eq!(expected(&[(0, "a"), (2, "z")]), entries("b", "char_temporary"));
     assert_eq!(expected(&[(0, "x"), (1, "a")]), entries("c", "account_permanent"));
     assert_eq!(8, vm_hook.global_variable_store.lock().unwrap().len());
+}
+
+#[test]
+fn getd_global_array_element() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let classes = compile_script(r#"
+    $a[1] = 2;
+    vm_dump_var("a1", getd("$a[1]"));
+    vm_dump_var("a0", getd("$a[0]"));
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    let vm_hook = VmHook::new(Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    // When
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(2, events.lock().unwrap().get("a1").unwrap().value.number_value().unwrap());
+    assert_eq!(0, events.lock().unwrap().get("a0").unwrap().value.number_value().unwrap());
 }

@@ -158,14 +158,18 @@ impl<'constant> Thread<'constant> {
                 OpCode::ArrayStore => {
                     let arr_index = self.stack.pop().map_err(|err| self.new_runtime_from_temporary(err.clone(), err.message.as_str()))?;
                     let arr_index = self.value_from_stack_entry(&arr_index, &call_frame, class, instance)?.number_value().map_err(|e| self.new_runtime_from_temporary(e, "Expected array index to be a number"))?;
+                    self.check_array_index(arr_index as usize)?;
                     let array_ref_stack_entry = self.stack.pop().map_err(|err| self.new_runtime_from_temporary(err.clone(), err.message.as_str()))?;
                     if let StackEntry::HeapReference((owner_reference, reference)) = array_ref_stack_entry {
                         let array = self.vm.array_from_heap_reference(owner_reference, reference)
                             .map_err(|err| self.new_runtime_from_temporary(err, "VM: ArrayStore expected to retrieve array from heap reference"))?;
                         if self.stack.len() > 0 {
                             let value_ref_stack_entry = self.stack.pop().map_err(|err| self.new_runtime_from_temporary(err.clone(), err.message.as_str()))?;
-                            let value_constant_ref = self.constant_ref_from_stack_entry(&value_ref_stack_entry, &call_frame, class, instance);
-                            let value = value_constant_ref.map_or_else(|err| None, |ok| Some(ok));
+                            let value = match self.constant_ref_from_stack_entry(&value_ref_stack_entry, &call_frame, class, instance) {
+                                // An array element as value gives an error only for a negative index
+                                Err(err) if matches!(value_ref_stack_entry, ArrayHeapReference(_)) => return Err(err),
+                                value_constant_ref => value_constant_ref.ok()
+                            };
                             array.assign(arr_index as usize, value, self.array_update_callback(&call_frame, &native_method_handler, array.clone(), &class));
                         }
 
@@ -178,7 +182,9 @@ impl<'constant> Thread<'constant> {
                     let arr_index = self.value_from_stack_entry(&arr_index, &call_frame, class, instance)?.number_value().map_err(|e| self.new_runtime_from_temporary(e, "Expected array index to be a number"))?;
                     let array_ref_stack_entry = self.stack.pop().map_err(|err| self.new_runtime_from_temporary(err.clone(), err.message.as_str()))?;
                     if let StackEntry::HeapReference((owner_reference, reference)) = array_ref_stack_entry {
-                        self.stack.push(StackEntry::ArrayHeapReference((owner_reference, reference, arr_index as usize)));
+                        self.load_array_element(owner_reference, reference, arr_index as usize, || call_frame.get_local(reference).cloned()
+                            .or_else(|| class.get_variable(reference))
+                            .or_else(|| instance.as_ref().and_then(|instance| instance.variables.read().unwrap().get(&reference).cloned())))?;
                     } else {
                         return Err(self.new_runtime_error("OpCode::ArrayLoad - Expected stack entry to be a heap reference.".to_string()));
                     }
@@ -406,16 +412,20 @@ impl<'constant> Thread<'constant> {
                 }
                 OpCode::CallNative { argument_count, reference } => {
                     self.add_stack_trace(StackTrace::from_compilation_detail(&self.current_source_line, call_frame.name.clone(), class.name.clone()));
+                    let native_method = self.native_from_stack_entry(StackEntry::NativeReference(*reference))?;
                     let mut arguments: Vec<Value> = vec![];
                     let mut arguments_ref: Vec<Option<u64>> = vec![];
                     for _ in 0..*argument_count {
                         let stack_entry = self.stack.pop().map_err(|err| self.new_runtime_from_temporary(err.clone(), err.message.as_str()))?;
-                        arguments.push(self.value_from_stack_entry(&stack_entry, &call_frame, class, instance)?);
+                        arguments.push(match stack_entry {
+                            // countinarray uses the array from this index, not the element, and checks the index
+                            ArrayHeapReference((owner_reference, reference, index)) if native_method.name == "countinarray" => Value::ArrayEntry(Some((owner_reference, reference, None, index))),
+                            _ => self.value_from_stack_entry(&stack_entry, &call_frame, class, instance)?
+                        });
                         arguments_ref.push(self.constant_ref_from_stack_entry(&stack_entry, &call_frame, class, instance).ok());
                     }
                     arguments.reverse();
                     arguments_ref.reverse();
-                    let native_method = self.native_from_stack_entry(StackEntry::NativeReference(*reference))?;
                     if NATIVE_FUNCTIONS.iter().any(|native| native.name == native_method.name.as_str()) {
                         handle_native_method(self, native_method, class, instance, &mut call_frame, arguments, arguments_ref, &native_method_handler)?;
                     } else {
@@ -609,6 +619,29 @@ impl<'constant> Thread<'constant> {
         }
     }
 
+    // The script gives an i32: a negative index becomes larger than any i32
+    fn check_array_index(&self, index: usize) -> Result<(), RuntimeError> {
+        if index > i32::MAX as usize {
+            return Err(self.new_runtime_error(format!("Array index should not be negative: {}", index as i32)));
+        }
+        Ok(())
+    }
+
+    // get_variable gives the array variable, from the locals, the class or the instance
+    pub(crate) fn load_array_element<F>(&self, owner_reference: u64, reference: u64, index: usize, get_variable: F) -> Result<(), RuntimeError>
+        where F: FnOnce() -> Option<Variable> {
+        if self.vm.array_from_heap_reference(owner_reference, reference).is_err() {
+            // An array whose filling code never ran is not in the heap: its elements read as "" or 0
+            if let Some(variable) = get_variable() {
+                self.check_array_index(index)?;
+                self.push_constant_on_stack(variable.value_ref.value_type.default_constant().value());
+                return Ok(());
+            }
+        }
+        self.stack.push(StackEntry::ArrayHeapReference((owner_reference, reference, index)));
+        Ok(())
+    }
+
     pub fn push_constant_on_stack(&self, value: Value) {
         let reference = self.vm.add_in_constant_pool(value);
         self.stack.push(StackEntry::ConstantPoolReference(reference));
@@ -750,12 +783,13 @@ impl<'constant> Thread<'constant> {
             }
             StackEntry::ArrayHeapReference((owner_reference, reference, index)) => {
                 if let Ok(array) = self.vm.array_from_heap_reference(*owner_reference, *reference) {
-                    let array_value_ref = array.get(*index);
-                    let constant = if array_value_ref.is_err() {
-                        // TODO warn error?
-                        None
-                    } else { array_value_ref.ok().unwrap().map(|array_value_ref| self.vm.get_from_constant_pool(array_value_ref).unwrap()) };
-                    Ok(Value::ArrayEntry(Some((*owner_reference, *reference, constant, *index))))
+                    self.check_array_index(*index)?;
+                    // An element never set reads as "" or 0
+                    let constant = match array.get(*index) {
+                        Ok(Some(array_value_ref)) => self.vm.get_from_constant_pool(array_value_ref).unwrap(),
+                        _ => array.value_type.default_constant()
+                    };
+                    Ok(Value::ArrayEntry(Some((*owner_reference, *reference, Some(constant), *index))))
                 } else {
                     Err(self.new_runtime_error("value_from_stack_entry ArrayHeapReference - Expected heap entry to contain array".to_string()))
                 }
@@ -848,12 +882,11 @@ impl<'constant> Thread<'constant> {
             }
             StackEntry::ArrayHeapReference((owner_reference, reference, index)) => {
                 if let Ok(array) = self.vm.array_from_heap_reference(*owner_reference, *reference) {
-                    let array_value_ref = array.get(*index);
-                    let value = array_value_ref.map_err(|e| self.new_runtime_from_temporary(e.clone(), e.message.as_str()))?;
-                    if let Some(value) = value {
-                        Ok(value)
-                    } else {
-                        Err(self.new_runtime_error(format!("Value at index {} is not initialized", index)))
+                    self.check_array_index(*index)?;
+                    // An element never set reads as "" or 0
+                    match array.get(*index) {
+                        Ok(Some(value)) => Ok(value),
+                        _ => Ok(self.vm.add_in_constant_pool(array.value_type.default_constant().value()))
                     }
                 } else {
                     Err(self.new_runtime_error("value_from_stack_entry ArrayHeapReference - Expected heap entry to contain array".to_string()))

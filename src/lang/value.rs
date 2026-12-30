@@ -267,6 +267,11 @@ impl ValueType {
             }
         }
     }
+
+    // Value of a variable or an array element never set
+    pub fn default_constant(&self) -> Constant {
+        if self.match_value(&Value::new_empty_string()) { Constant::String(String::new()) } else { Constant::Number(0) }
+    }
 }
 
 impl ValueRef {

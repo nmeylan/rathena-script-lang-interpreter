@@ -80,7 +80,8 @@ setarray getelementofarray(.@a$, 0), "bye"; // getelementofarray() returns a ref
 ## Array that was never filled
 An array whose filling code never ran does not exist in the VM: with `if (0) { setarray .@a[0], 1; }`
 - `inarray(.@a, 1)` returns -1 and `countinarray(.@a, 1)` returns 0
-- `copyarray` and `deletearray` return a runtime error
+- an element, for example `.@a[0]`, gives 0, or `""` in a string array
+- `copyarray` from this array, `deletearray` and `inarray(.@a[0], 1)` return a runtime error. `countinarray(.@a[0], 0)` returns 1 and not 0
 - `getarraysize(.@a)`, `getelementofarray(.@a, 0)` and `implode(.@a$, "|")` panic
 
 ## Variables that differ only by `$`
