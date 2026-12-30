@@ -743,3 +743,32 @@ fn negative_array_index_is_a_runtime_error() {
         assert!(runtime_error.to_string().starts_with(expected_message), "{}: {}", script, runtime_error);
     }
 }
+
+#[test]
+fn native_with_a_whole_array_never_filled_is_a_runtime_error() {
+    // Given
+    let scripts = [
+        ("vm_dump_var(\"x\", getarraysize(.@a));", "getarraysize first argument is an array that was never filled"),
+        ("vm_dump_var(\"x\", getelementofarray(.@a, 0));", "getelementofarray first argument is an array that was never filled"),
+        ("vm_dump_var(\"x\", implode(.@a$, \"|\"));", "implode first argument is an array that was never filled"),
+    ];
+    for (read, expected_message) in scripts {
+        let script = format!(r#"
+        setarray .@a[0], 1, 2;
+        setarray .@a$[0], "x", "y";
+        callsub L_Sub;
+        end;
+        L_Sub:
+            {}
+            return;
+        "#, read);
+        let classes = compile_script(&script, compiler::DebugFlag::None.value()).unwrap();
+        let vm = crate::common::setup_vm(DebugFlag::None.value());
+        let vm_hook = VmHook::new( Box::new(|_| {}));
+        Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+        // When
+        let runtime_error = Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).err().unwrap();
+        // Then
+        assert!(runtime_error.to_string().starts_with(expected_message), "{}: {}", read, runtime_error);
+    }
+}

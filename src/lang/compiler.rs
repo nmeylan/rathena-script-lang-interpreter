@@ -258,6 +258,7 @@ impl Compiler {
             for function in class.functions().iter() {
                 Self::update_goto_jump_index(self, class, function.as_ref());
             }
+            Self::declare_read_variables(class);
             Self::add_label_functions(class);
             Self::check_called_function_are_defined(self, class);
         }
@@ -276,6 +277,7 @@ impl Compiler {
             for function in class.functions().iter() {
                 Self::update_goto_jump_index(&compiler, class, function.as_ref());
             }
+            Self::declare_read_variables(class);
             Self::add_label_functions(class);
             Self::check_called_function_are_defined(&compiler, class);
         }
@@ -298,6 +300,21 @@ impl Compiler {
                 compiler.register_error_with_details(error_key, UndefinedFunction, compilation_error_details.clone(),
                                                      format!("Function \"{}\" is not defined", function_name))
             }
+        }
+    }
+
+    // A variable that is read but that no line assigns, or only a native, is declared without value: it reads as "" or 0
+    fn declare_read_variables(class: &ClassFile) {
+        let functions = class.functions();
+        let mut variables = functions.iter().flat_map(|function| function.chunk.drop_read_variables().into_iter().map(move |variable| (function, variable))).collect::<Vec<_>>();
+        variables.sort_by_key(|(_, variable)| !variable.value_ref.is_array()); // getarraysize(.a) and .a[0] read the same variable, an array
+        for (function, variable) in variables {
+            let mut declared_variables = match variable.scope {
+                Scope::Npc => class.static_variables.borrow_mut(),
+                Scope::Instance => class.instance_variables.borrow_mut(),
+                _ => function.chunk.locals.borrow_mut(),
+            };
+            declared_variables.entry(Vm::calculate_hash(&variable)).or_insert(variable);
         }
     }
 
@@ -521,6 +538,7 @@ impl Compiler {
                     self.current_chunk().emit_op_code(LoadStatic(reference), self.compilation_details_from_context(node));
                 } else {
                     // TODO fix
+                    self.current_chunk().add_read_variable(variable.clone());
                     self.current_chunk().emit_op_code(LoadStatic(Vm::calculate_hash(variable)), self.compilation_details_from_context(node));
                     // self.register_error(CompilationErrorType::UndefinedVariable, node, format!("Static variable \"{}\" is undefined.", variable.to_script_identifier()));
                 }
@@ -530,6 +548,7 @@ impl Compiler {
                     self.current_chunk().emit_op_code(LoadInstance(reference), self.compilation_details_from_context(node));
                 } else {
                     // TODO fix
+                    self.current_chunk().add_read_variable(variable.clone());
                     self.current_chunk().emit_op_code(LoadInstance(Vm::calculate_hash(variable)), self.compilation_details_from_context(node));
                     // self.register_error(CompilationErrorType::UndefinedVariable, node, format!("Instance variable \"{}\" is undefined.", variable.to_script_identifier()));
                 }
@@ -540,6 +559,9 @@ impl Compiler {
                 } else {
                     let variable_ref = Vm::calculate_hash(variable);
                     self.current_chunk().add_undefined_variable(variable_ref);
+                    if is_written_output {
+                        self.current_chunk().add_read_variable(variable.clone());
+                    }
                     // When using setd for local scope we have no way to know if variable is defined or not without evaluating the setd expression, which is done at runtime.
                     // So we disable variable existence check in this case
                     if self.current_chunk().local_setd_len() > 0 || is_written_output {

@@ -307,6 +307,7 @@ pub struct ChunkState {
     pub local_setd: HashSet<u64>,
     pub dynamically_defined_variable: HashSet<u64>,
     pub undefined_variables: HashSet<u64>,
+    pub read_variables: Vec<Variable>,
 }
 
 impl Chunk {
@@ -364,19 +365,16 @@ impl Chunk {
         if starts_with_jump {
             chunk.emit_op_code(OpCode::Jump(new_index(start_index)), compilation_details[start_index].clone());
         }
-        let locals = self.locals.borrow();
         for index in indices.iter() {
             let op_code = match op_codes[*index] {
                 OpCode::Jump(jump_to_index) => OpCode::Jump(new_index(jump_to_index)),
                 OpCode::If(jump_to_index) => OpCode::If(new_index(jump_to_index)),
-                OpCode::StoreLocal(reference) => {
-                    if let Some(variable) = locals.get(&reference) {
-                        chunk.locals.borrow_mut().insert(reference, variable.clone());
-                    }
-                    OpCode::StoreLocal(reference)
-                }
                 ref op_code => op_code.clone(),
             };
+            // The label has its own local variables, without value at its start
+            if let OpCode::StoreLocal(reference) | OpCode::LoadLocal(reference) = op_code && let Some(local) = self.locals.borrow().get(&reference) {
+                chunk.add_local(local.clone());
+            }
             chunk.emit_op_code(op_code, compilation_details[*index].clone());
         }
         chunk
@@ -456,6 +454,14 @@ impl Chunk {
 
     pub fn add_undefined_variable(&self, reference: u64) {
         self.chunk_state.borrow_mut().undefined_variables.insert(reference);
+    }
+
+    // Read where no line above declares it
+    pub fn add_read_variable(&self, variable: Variable) {
+        self.chunk_state.borrow_mut().read_variables.push(variable);
+    }
+    pub fn drop_read_variables(&self) -> Vec<Variable> {
+        mem::take(&mut self.chunk_state.borrow_mut().read_variables)
     }
 
     pub fn undefined_variables_len(&self) -> usize {

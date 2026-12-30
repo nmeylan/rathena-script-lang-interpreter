@@ -821,18 +821,18 @@ impl<'constant> Thread<'constant> {
 
     fn value_from_value_ref(&self, value_ref: &ValueRef) -> Result<Value, RuntimeError> {
         match value_ref.value_type {
-            ValueType::String => {
-                let option = self.vm.get_from_constant_pool(value_ref.reference().ok_or_else(|| self.new_runtime_error("String ValueRef does not contains reference. Variable has been not initialized.".to_string()))?);
-                let constant = option.ok_or_else(|| self.new_runtime_error(format!("Can't find constant in VM constant pool for given reference ({})", value_ref.reference().unwrap())))?;
-                Ok(constant.value())
-            }
-            ValueType::Number => {
-                let option = self.vm.get_from_constant_pool(value_ref.reference().ok_or_else(|| self.new_runtime_error("Number ValueRef does not contains reference. Variable has been not initialized.".to_string()))?);
-                let constant = option.ok_or_else(|| self.new_runtime_error(format!("Can't find constant in VM constant pool for given reference ({})", value_ref.reference().unwrap())))?;
+            ValueType::String | ValueType::Number => {
+                let reference = self.constant_ref_from_value_ref(value_ref);
+                let constant = self.vm.get_from_constant_pool(reference).ok_or_else(|| self.new_runtime_error(format!("Can't find constant in VM constant pool for given reference ({})", reference)))?;
                 Ok(constant.value())
             }
             _ => Err(self.new_runtime_error("value_from_value_ref - Array not implemented yet".to_string()))
         }
+    }
+
+    // A scalar whose assignment never ran reads as "" or 0
+    pub(crate) fn constant_ref_from_value_ref(&self, value_ref: &ValueRef) -> u64 {
+        value_ref.reference().unwrap_or_else(|| self.vm.add_in_constant_pool(value_ref.value_type.default_constant().value()))
     }
 
     fn native_from_stack_entry(&self, stack_entry: StackEntry) -> Result<&Native, RuntimeError> {
@@ -853,7 +853,7 @@ impl<'constant> Thread<'constant> {
             }
             StackEntry::LocalVariableReference(reference) => {
                 let variable = call_frame.get_local(*reference).ok_or_else(|| self.new_runtime_error(format!("Can't find local variable in CAllFRAME local variable pool for given reference ({})", reference)))?;
-                let constant_ref = variable.value_ref.get_ref();
+                let constant_ref = self.constant_ref_from_value_ref(&variable.value_ref);
                 self.vm.get_from_constant_pool(constant_ref).ok_or_else(|| self.new_runtime_error(format!("constant_ref_from_stack_entry - Can't find constant in VM constant pool for given reference ({})", reference)))?;
                 Ok(constant_ref)
             }
@@ -864,19 +864,19 @@ impl<'constant> Thread<'constant> {
                 let instance = instance.as_ref().unwrap();
                 let instance_variables_guard = instance.variables.read().unwrap();
                 let variable = instance_variables_guard.get(reference).ok_or_else(|| self.new_runtime_error(format!("Can't instance variable in INSTANCE variable pool for given reference ({})", reference)))?;
-                let constant_ref = variable.value_ref.get_ref();
+                let constant_ref = self.constant_ref_from_value_ref(&variable.value_ref);
                 self.vm.get_from_constant_pool(constant_ref).ok_or_else(|| self.new_runtime_error(format!("constant_ref_from_stack_entry - Can't find constant in VM constant pool for given reference ({})", reference)))?;
                 Ok(constant_ref)
             }
             StackEntry::StaticVariableReference(reference) => {
                 let variable = class.get_variable(*reference).ok_or_else(|| self.new_runtime_error(format!("Can't find static variable in CLASS static variable pool for given reference ({})", reference)))?;
-                let constant_ref = variable.value_ref.get_ref();
+                let constant_ref = self.constant_ref_from_value_ref(&variable.value_ref);
                 self.vm.get_from_constant_pool(constant_ref).ok_or_else(|| self.new_runtime_error(format!("constant_ref_from_stack_entry - Can't find constant in VM constant pool for given reference ({})", reference)))?;
                 Ok(constant_ref)
             }
             StackEntry::VariableReference((scope, _owner_reference, reference)) => {
                 let variable = self.get_variable_from_scope_and_reference(call_frame, class, instance, scope, *reference)?;
-                let constant_ref = variable.value_ref.get_ref();
+                let constant_ref = self.constant_ref_from_value_ref(&variable.value_ref);
                 self.vm.get_from_constant_pool(constant_ref).ok_or_else(|| self.new_runtime_error(format!("constant_ref_from_stack_entry - Can't find constant in VM constant pool for given reference ({})", reference)))?;
                 Ok(constant_ref)
             }

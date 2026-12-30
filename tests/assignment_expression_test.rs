@@ -536,3 +536,174 @@ fn set_as_an_expression() {
     assert_eq!(5, events.lock().unwrap().get("f1").unwrap().value.number_value().unwrap().clone());
     assert_eq!(2, events.lock().unwrap().get("f_size").unwrap().value.number_value().unwrap().clone());
 }
+
+#[test]
+fn scalar_whose_assignment_never_ran() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    function echo {
+        return getarg(0);
+    }
+    function local_of_function {
+        if (0) .@r = 1;
+        return .@r;
+    }
+    if (0) {
+        .@n = 1; .@s$ = "a"; .n = 1; .s$ = "a"; 'n = 1; 's$ = "a";
+        .@add = 1; .@inc = 1; .@post = 1; .@dec = 1; .add = 1; .inc = 1; 'add = 1; 'inc = 1; .@value = 1;
+    }
+    vm_dump_var("expression", .@n + 2);
+    vm_dump_var("expression_s", .@s$ + "b");
+    vm_dump_var("vm_native", getstrlen(.@s$) + pow(.@n, 1));
+    vm_dump_var("host_native", .@n);
+    vm_dump_var("host_native_s", .@s$);
+    vm_dump_var("npc", .n);
+    vm_dump_var("npc_s", .s$);
+    vm_dump_var("instance", 'n);
+    vm_dump_var("instance_s", 's$);
+    vm_dump_var("argument", echo(.@n));
+    vm_dump_var("argument_s", echo(.s$));
+    vm_dump_var("return", local_of_function());
+    .@add += 4;
+    .add += 4;
+    'add += 4;
+    .@inc++;
+    .inc++;
+    'inc++;
+    .@dec--;
+    vm_dump_var("post", .@post++);
+    vm_dump_var("value", ++.@value);
+    vm_dump_var("add", .@add);
+    vm_dump_var("npc_add", .add);
+    vm_dump_var("instance_add", 'add);
+    vm_dump_var("inc", .@inc);
+    vm_dump_var("npc_inc", .inc);
+    vm_dump_var("instance_inc", 'inc);
+    vm_dump_var("dec", .@dec);
+    vm_dump_var("post_after", .@post);
+    vm_dump_var("getd", getd(".@n"));
+    vm_dump_var("getd_s", getd(".@s$"));
+    vm_dump_var("getd_npc", getd(".n"));
+    vm_dump_var("getd_instance", getd("'s$"));
+    vm_dump_var("getd_undeclared", getd(".@x1"));
+    vm_dump_var("getd_undeclared_s", getd(".@x1$"));
+    vm_dump_var("getvariableofnpc", getvariableofnpc(.n, "_MainScript"));
+    vm_dump_var("getvariableofnpc_s", getvariableofnpc(.s$, "_MainScript"));
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    let string = |name: &str| events.lock().unwrap().get(name).unwrap().value.string_value().unwrap().clone();
+    let number = |name: &str| events.lock().unwrap().get(name).unwrap().value.number_value().unwrap();
+    assert_eq!(2, number("expression"));
+    assert_eq!("b", string("expression_s"));
+    assert_eq!(0, number("vm_native"));
+    assert_eq!(0, number("host_native"));
+    assert_eq!("", string("host_native_s"));
+    assert_eq!(0, number("npc"));
+    assert_eq!("", string("npc_s"));
+    assert_eq!(0, number("instance"));
+    assert_eq!("", string("instance_s"));
+    assert_eq!(0, number("argument"));
+    assert_eq!("", string("argument_s"));
+    assert_eq!(0, number("return"));
+    assert_eq!(0, number("post"));
+    assert_eq!(1, number("value"));
+    assert_eq!(4, number("add"));
+    assert_eq!(4, number("npc_add"));
+    assert_eq!(4, number("instance_add"));
+    assert_eq!(1, number("inc"));
+    assert_eq!(1, number("npc_inc"));
+    assert_eq!(1, number("instance_inc"));
+    assert_eq!(-1, number("dec"));
+    assert_eq!(1, number("post_after"));
+    assert_eq!(0, number("getd"));
+    assert_eq!("", string("getd_s"));
+    assert_eq!(0, number("getd_npc"));
+    assert_eq!("", string("getd_instance"));
+    assert_eq!(0, number("getd_undeclared"));
+    assert_eq!("", string("getd_undeclared_s"));
+    assert_eq!(0, number("getvariableofnpc"));
+    assert_eq!("", string("getvariableofnpc_s"));
+}
+
+#[test]
+fn variable_without_assignment_in_the_label_or_in_the_npc() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let classes = crate::common::compile(r#"
+    - script Reader -1, {
+        .@n = 5;
+        .@s$ = "x";
+        .@a[1] = 7;
+        callsub L_Sub;
+        vm_dump_var("main_n", .@n);
+        vm_dump_var("main_s", .@s$);
+        vm_dump_var("main_a", .@a[1]);
+        vm_dump_var("main_v", .v);
+        vm_dump_var("main_v_s", .v$);
+        vm_dump_var("main_w", .w[1]);
+        vm_dump_var("main_i", 'i);
+        vm_dump_var("main_j", 'j$[2]);
+        vm_dump_var("other_npc", getvariableofnpc(.none, "Other"));
+        vm_dump_var("other_npc_s", getvariableofnpc(.none$, "Other"));
+        vm_dump_var("other_npc_element", getvariableofnpc(.none[1], "Other"));
+        end;
+    L_Sub:
+        vm_dump_var("label_n", .@n);
+        vm_dump_var("label_s", .@s$);
+        vm_dump_var("label_a", .@a[1]);
+        vm_dump_var("label_v", .v);
+        vm_dump_var("label_w", .w[1]);
+        vm_dump_var("label_i", 'i);
+        return;
+    OnInit:
+        vm_dump_var("init_n", .@n);
+        vm_dump_var("init_a", .@a[1]);
+        vm_dump_var("init_v", .v);
+        vm_dump_var("init_w", .w[1]);
+        vm_dump_var("init_other_npc", getvariableofnpc(.none, "Other"));
+        end;
+    }
+    - script Other -1, {
+        end;
+    }
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    let (class_reference, instance_reference) = Vm::create_instance(vm.clone(), "Reader".to_string(), Box::new(&vm_hook), vec![]).unwrap();
+    Vm::run_main_function(vm, class_reference, instance_reference, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    let string = |name: &str| events.lock().unwrap().get(name).unwrap().value.string_value().unwrap().clone();
+    let number = |name: &str| events.lock().unwrap().get(name).unwrap().value.number_value().unwrap();
+    assert_eq!(0, number("init_n"));
+    assert_eq!(0, number("init_a"));
+    assert_eq!(0, number("init_v"));
+    assert_eq!(0, number("init_w"));
+    assert_eq!(0, number("init_other_npc"));
+    assert_eq!(0, number("label_n"));
+    assert_eq!("", string("label_s"));
+    assert_eq!(0, number("label_a"));
+    assert_eq!(0, number("label_v"));
+    assert_eq!(0, number("label_w"));
+    assert_eq!(0, number("label_i"));
+    assert_eq!(5, number("main_n"));
+    assert_eq!("x", string("main_s"));
+    assert_eq!(7, number("main_a"));
+    assert_eq!(0, number("main_v"));
+    assert_eq!("", string("main_v_s"));
+    assert_eq!(0, number("main_w"));
+    assert_eq!(0, number("main_i"));
+    assert_eq!("", string("main_j"));
+    assert_eq!(0, number("other_npc"));
+    assert_eq!("", string("other_npc_s"));
+    assert_eq!(0, number("other_npc_element"));
+}

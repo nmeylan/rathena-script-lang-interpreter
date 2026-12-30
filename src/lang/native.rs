@@ -402,15 +402,21 @@ fn getvariableofnpc(thread: &Thread, instance: &Option<Arc<Instance>>, call_fram
     let variable_reference = Vm::calculate_hash(&variable_from_string);
     let class_name = arguments[1].string_value().map_err(|err| thread.new_runtime_from_temporary(err, "getvariableofnpc second argument should be NPC name"))?;
     let class = thread.vm.get_class(class_name);
-    let variable = class.get_variable(variable_reference)
-        .ok_or_else(|| RuntimeError::new(thread.current_source_line.clone(), thread.stack_traces.clone(),
-                                         format!("Variable {} is not declared in NPC {}", variable_identifier, class_name).as_str()))?;
+    let variable = class.get_variable(variable_reference);
+    // A variable that no line of the NPC assigns gives "" or 0. Another scope than "." keeps its error
+    if variable.is_none() && variable_from_string.scope != Scope::Npc {
+        return Err(RuntimeError::new(thread.current_source_line.clone(), thread.stack_traces.clone(),
+                                     format!("Variable {} is not declared in NPC {}", variable_identifier, class_name).as_str()));
+    }
     if variable_from_string.value_ref.borrow().is_array() {
-        load_array_index_value(thread, class.as_ref(), instance, call_frame, variable_identifier, &variable_from_string, variable_reference)?;
+        if variable.is_none() {
+            array_index_from_string(thread, variable_identifier)?;
+            thread.push_constant_on_stack(variable_from_string.value_ref.value_type.default_constant().value());
+        } else {
+            load_array_index_value(thread, class.as_ref(), instance, call_frame, variable_identifier, &variable_from_string, variable_reference)?;
+        }
     } else {
-        let reference = variable.value_ref.borrow().reference().ok_or_else(|| RuntimeError::new(thread.current_source_line.clone(), thread.stack_traces.clone(),
-                                                                                                format!("Variable {} in NPC {} is not initialized", variable_identifier, class_name).as_str()))?;
-        thread.stack.push(ConstantPoolReference(reference));
+        thread.stack.push(ConstantPoolReference(thread.constant_ref_from_value_ref(&variable.unwrap_or(variable_from_string).value_ref)));
     }
     Ok(())
 }
@@ -419,6 +425,19 @@ fn getd(thread: &Thread, class: &Class, instance: &Option<Arc<Instance>>, call_f
     let variable_identifier = arguments[0].string_value().map_err(|err| thread.new_runtime_from_temporary(err, "getd first argument should be an expression producing a variable name"))?;
     let variable_from_string = Variable::from_string(variable_identifier);
     let variable_reference = Vm::calculate_hash(&variable_from_string);
+    let is_declared = match variable_from_string.scope {
+        Scope::Instance => instance.as_ref().unwrap().variables.read().unwrap().contains_key(&variable_reference),
+        Scope::Npc => class.get_variable(variable_reference).is_some(),
+        Scope::Local => call_frame.get_local(variable_reference).is_some(),
+        _ => true // the host gives the value
+    };
+    if !is_declared { // the compiler can't check this name: it reads as "" or 0
+        if variable_from_string.value_ref.is_array() {
+            array_index_from_string(thread, variable_identifier)?;
+        }
+        thread.push_constant_on_stack(variable_from_string.value_ref.value_type.default_constant().value());
+        return Ok(());
+    }
     if mem::discriminant(&variable_from_string.scope) == mem::discriminant(&Scope::Instance) {
         let instance = instance.as_ref().unwrap();
         thread.stack.push(StackEntry::VariableReference((variable_from_string.scope.clone(), instance.hash_code(), variable_reference)));
@@ -631,7 +650,8 @@ fn getelementofarray(thread: &Thread, arguments: &[Value]) -> Result<(), Runtime
     let (owner_reference, reference) = arguments[0].reference_value().map_err(|err|
         thread.new_runtime_from_temporary(err, "getelementofarray first argument should be array name"))?;
     let index = arguments[1].number_value().map_err(|err| thread.new_runtime_from_temporary(err, "getelementofarray second argument should be array index"))? as usize;
-    let array = thread.vm.array_from_heap_reference(owner_reference, reference).unwrap();
+    let array = thread.vm.array_from_heap_reference(owner_reference, reference)
+        .map_err(|err| thread.new_runtime_from_temporary(err, "getelementofarray first argument is an array that was never filled"))?;
     let reference = array.get(index).map_err(|err| RuntimeError::from_temporary(thread.current_source_line.clone(), thread.stack_traces.clone(), err))?
         .unwrap_or_else(|| thread.vm.add_in_constant_pool(array.value_type.default_constant().value()));
     thread.stack.push(StackEntry::ConstantPoolReference(reference));
@@ -686,7 +706,8 @@ fn cleararray(thread: &Thread, call_frame: &mut CallFrame, native_method_handler
 fn getarraysize(thread: &Thread, arguments: &[Value]) -> Result<(), RuntimeError> {
     let (owner_reference, reference) = arguments[0].reference_value().map_err(|err|
         thread.new_runtime_from_temporary(err, "getarraysize first argument should be array name"))?;
-    let array = thread.vm.array_from_heap_reference(owner_reference, reference).unwrap();
+    let array = thread.vm.array_from_heap_reference(owner_reference, reference)
+        .map_err(|err| thread.new_runtime_from_temporary(err, "getarraysize first argument is an array that was never filled"))?;
     let len = array.len();
     let reference = thread.vm.add_in_constant_pool(Value::Number(Some(len as i32)));
     thread.stack.push(StackEntry::ConstantPoolReference(reference));
@@ -696,7 +717,8 @@ fn getarraysize(thread: &Thread, arguments: &[Value]) -> Result<(), RuntimeError
 fn implode(thread: &Thread, arguments: &[Value]) -> Result<(), RuntimeError> {
     let (owner_reference, reference) = arguments[0].reference_value().map_err(|err|
         thread.new_runtime_from_temporary(err, "implode first argument should be array name"))?;
-    let array = thread.vm.array_from_heap_reference(owner_reference, reference).unwrap();
+    let array = thread.vm.array_from_heap_reference(owner_reference, reference)
+        .map_err(|err| thread.new_runtime_from_temporary(err, "implode first argument is an array that was never filled"))?;
     let array_values_guard = array.values.read().unwrap();
     let joined_values = array_values_guard.iter().enumerate()
         .map(|(index, _)| array_values_guard.get(index).unwrap()).filter(|v| v.is_some())

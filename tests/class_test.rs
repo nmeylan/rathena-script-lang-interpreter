@@ -436,3 +436,34 @@ fn on_init_runs_after_all_classes_are_registered() {
     // Then
     assert_eq!(vec![true, true], *b_found_at_calls.lock().unwrap());
 }
+
+#[test]
+fn getvariableofnpc_before_the_other_on_init_runs() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let classes = compile(r#"
+    - script Reader -1, {
+        OnInit:
+            vm_dump_var("number", getvariableofnpc(.n, "Writer"));
+            vm_dump_var("string", getvariableofnpc(.s$, "Writer"));
+            vm_dump_var("element", getvariableofnpc(.a[1], "Writer"));
+            end;
+    }
+    - script Writer -1, {
+        OnInit:
+            .n = 1;
+            .s$ = "written";
+            .a[1] = 2;
+            end;
+    }
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    let vm_hook = VmHook::new(Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    // When
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    // Then
+    assert_eq!(0, events.lock().unwrap().get("number").unwrap().value.number_value().unwrap());
+    assert_eq!(String::new(), events.lock().unwrap().get("string").unwrap().value.string_value().unwrap().clone());
+    assert_eq!(0, events.lock().unwrap().get("element").unwrap().value.number_value().unwrap());
+}
