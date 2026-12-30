@@ -5,9 +5,7 @@ compilationUnit
     ;
 
 primaryExpression
-    : variable
-    | Identifier
-    | True
+    : True
     | False
     | Minus? Number
     | String
@@ -25,7 +23,7 @@ functionCallExpression
 
 
 functionCallExpressionWithoutParentheses
-    : Identifier argumentExpressionList?
+    : Identifier argumentExpressionList
     ;
 postfixExpression
     : primaryExpression
@@ -39,7 +37,7 @@ incrementThenLoad
     : ('++' | '--') variable
     ;
 loadThenIncrement
-    : variable ('++' | '--')
+    : variable ('++' | '--')?
     ;
 
 argumentExpressionList
@@ -143,16 +141,19 @@ statement
     |   iterationStatement
     |   jumpStatement
     |   labeledStatement
+    |   ';'
     ;
 commandStatement
     : Menu menuOptionText ',' menuLabel  (',' menuOptionText ',' menuLabel)*
     | Close | Close2 | Next;
 menuOptionText
-    :  (String | conditionalExpression);
+    :  conditionalExpression;
 menuLabel
     :  (Identifier | '-');
 labeledStatement
-    : Label;
+    : labelName ':';
+labelName
+    : Identifier;
 
 compoundStatement
     :   '{' blockItemList? '}'
@@ -169,9 +170,9 @@ blockItem
 
 expressionStatement
     : assignmentExpression ';'
+    | functionCallExpressionWithoutParentheses ';' // before conditionalExpression: in "f (a) + b;" the argument of f is "(a) + b"
     | conditionalExpression ';'
     | declarationStatement  ';'
-    | functionCallExpressionWithoutParentheses ';'
     ;
 
 declarationStatement
@@ -179,7 +180,7 @@ declarationStatement
     ;
 
 selectionStatement
-    :   'if' '(' conditionalExpression ')' statement ('else' statement)?
+    :   'if' conditionalExpression statement ('else' statement)?
     |   switchStatement
     ;
 
@@ -200,18 +201,18 @@ switchLabels
 	;
 
 switchLabel
-	:	'case' (Label | constantExpression ':')
-	|	'default:'
+	:	'case' constantExpression ':'
+	|	'default' ':'
 	;
 
 iterationStatement
-    :   While '(' conditionalExpression ')' statement
-    |   Do statement While '(' conditionalExpression ')' ';'
+    :   While conditionalExpression statement
+    |   Do statement While conditionalExpression ';'
     |   For '(' forCondition ')' statement
     ;
 
 forCondition
-	:  forDeclaration ';' forStopExpression? ';' forExpression?
+	:  forDeclaration (';' | ',') forStopExpression? ';' forExpression?
 	;
 
 forDeclaration
@@ -265,7 +266,7 @@ npcInitialization
     | scriptLocation ',' scriptXPos ',' scriptYPos ',' scriptDir 'shop' scriptName scriptSprite ',' (npcShopDiscount ',')? (npcShopItem ':' npcShopPrice) (',' npcShopItem ':' npcShopPrice)*
     ;
 scriptName
-    : (Identifier | ':' | '#' | Colon | Label | Number)*
+    : (Identifier | ':' | '#' | Colon | Number)*
     ;
 npcShopDiscount
     : Number
@@ -286,7 +287,7 @@ variable
 reserved_name
   : Number | If | Else | End | Set | For | While | Do | Goto | Return | Switch | Case | Function | Break
   | Callfunc | Callsub | Eof | Setarray | Copyarray | True | False | Close | Close2 | Script | Declare
-  | 'continue' | 'shop' | 'duplicate';
+  | 'continue' | 'shop' | 'duplicate' | Default;
 variable_name
   : (Identifier | Menu | Next);
 
@@ -355,7 +356,7 @@ Goto : 'goto';
 Return : 'return';
 Switch : 'switch';
 Case : 'case';
-Default : 'default:';
+Default : 'default';
 Function : 'function';
 Break : 'break';
 Callfunc: 'callfunc';
@@ -377,8 +378,6 @@ Declare: 'declare';
 // Before Identifier: when both match the same text (e.g: 0xFF), the first rule wins
 Number : Digit+ | '0'[xX][0-9a-fA-F]+;
 Identifier : Digit* Letter (Letter | Digit)*;
-
-Label : Identifier ':';
 
 String : '"' ( '\\"' | . )*? '"' ;
 fragment Escape : '\\' ( '\'' | '\\' );

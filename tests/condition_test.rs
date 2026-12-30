@@ -431,3 +431,71 @@ fn switch_without_matching_case_runs_no_case() {
     assert_eq!(String::from("after switch"), events.lock().unwrap().get("b").unwrap().value.string_value().unwrap().clone());
     assert!(events.lock().unwrap().get("c").is_none());
 }
+
+#[test]
+fn condition_with_several_parentheses() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let classes = compile_script(r#"
+    .@a = 1;
+    .@b = 0;
+    .@c = 1;
+    if (.@a) && (.@b) .@and$ = "both"; else .@and$ = "no";
+    if (.@b) && (.@b) || (.@c) .@or$ = "yes"; else .@or$ = "no";
+    if (.@a) + 2 * 3 == 7 .@plus$ = "seven"; else .@plus$ = "no";
+    .@i = 0;
+    while (.@i) < 3 && (.@a) .@i++;
+    .@j = 0;
+    do .@j++; while (.@j) < 2 || (.@b);
+    vm_dump_locals();
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(String::from("no"), events.lock().unwrap().get("and").unwrap().value.string_value().unwrap().clone());
+    assert_eq!(String::from("yes"), events.lock().unwrap().get("or").unwrap().value.string_value().unwrap().clone());
+    assert_eq!(String::from("seven"), events.lock().unwrap().get("plus").unwrap().value.string_value().unwrap().clone());
+    assert_eq!(3, events.lock().unwrap().get("i").unwrap().value.number_value().unwrap());
+    assert_eq!(2, events.lock().unwrap().get("j").unwrap().value.number_value().unwrap());
+}
+
+#[test]
+fn condition_without_parenthesis_is_an_error() {
+    // Given
+    let script = r#"
+    if 1 == 1 end;
+    "#;
+    // When
+    let result = compile_script(script, compiler::DebugFlag::None.value());
+    // Then
+    let errors = result.err().unwrap();
+    assert_eq!(1, errors.len());
+    assert_eq!(r#"Expected "(" before the condition."#, errors[0].message);
+}
+
+#[test]
+fn ternary_in_command_argument_and_glued_to_colon() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let classes = compile_script(r#"
+    .@a = 1;
+    .max = 5;
+    setd (.@a)?".x":".y", 7;
+    .@b = (.@a)?.max:.@a;
+    vm_dump_var("x", .x);
+    vm_dump_locals();
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(7, events.lock().unwrap().get("x").unwrap().value.number_value().unwrap());
+    assert_eq!(5, events.lock().unwrap().get("b").unwrap().value.number_value().unwrap());
+}

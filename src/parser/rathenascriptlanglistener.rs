@@ -355,6 +355,16 @@ fn enter_labeledStatement(&mut self, _ctx: &LabeledStatementContext<'input>) { }
  */
 fn exit_labeledStatement(&mut self, _ctx: &LabeledStatementContext<'input>) { }
 /**
+ * Enter a parse tree produced by {@link RathenaScriptLangParser#labelName}.
+ * @param ctx the parse tree
+ */
+fn enter_labelName(&mut self, _ctx: &LabelNameContext<'input>) { }
+/**
+ * Exit a parse tree produced by {@link RathenaScriptLangParser#labelName}.
+ * @param ctx the parse tree
+ */
+fn exit_labelName(&mut self, _ctx: &LabelNameContext<'input>) { }
+/**
  * Enter a parse tree produced by {@link RathenaScriptLangParser#compoundStatement}.
  * @param ctx the parse tree
  */

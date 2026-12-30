@@ -86,12 +86,11 @@ Script=85
 Declare=86
 Number=87
 Identifier=88
-Label=89
-String=90
-Whitespace=91
-Newline=92
-BlockComment=93
-LineComment=94
+String=89
+Whitespace=90
+Newline=91
+BlockComment=92
+LineComment=93
 '^'=1
 '<<='=2
 '>>='=3
@@ -162,7 +161,7 @@ LineComment=94
 'return'=68
 'switch'=69
 'case'=70
-'default:'=71
+'default'=71
 'function'=72
 'break'=73
 'callfunc'=74

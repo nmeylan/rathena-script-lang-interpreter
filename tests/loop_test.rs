@@ -455,3 +455,24 @@ fn break_or_continue_without_loop_is_an_error() {
     assert_eq!(1, continue_errors.len());
     assert!(matches!(continue_errors[0].error_type, CompilationErrorType::Generic));
 }
+
+#[test]
+fn empty_statement_and_for_header_with_comma() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let classes = compile_script(r#"
+    .@k = 0;;
+    for (.@i = 0; .@i < 4; .@i++);
+    for (.@j = 0, .@j < 3; .@j++) .@k++;
+    vm_dump_locals();
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    // When
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(4, events.lock().unwrap().get("i").unwrap().value.number_value().unwrap());
+    assert_eq!(3, events.lock().unwrap().get("k").unwrap().value.number_value().unwrap());
+}

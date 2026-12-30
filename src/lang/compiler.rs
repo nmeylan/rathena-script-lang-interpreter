@@ -5,7 +5,6 @@ use std::default::Default;
 
 use std::fmt::{Debug, Display, Formatter};
 use std::mem;
-use std::ops::Deref;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -544,7 +543,7 @@ impl Compiler {
         if native.name == "input" {
             for (i, expr) in argumentsList.as_ref().unwrap().conditionalExpression_all().iter().enumerate() {
                 if i == 0 {
-                    let variable_identifier = argumentsList.as_ref().unwrap().conditionalExpression_all().get(0).unwrap().get_text();
+                    let variable_identifier = argument_text(argumentsList.as_ref().unwrap().conditionalExpression_all().get(0).unwrap());
                     let constant_reference = self.current_chunk().add_constant(Constant::String(variable_identifier));
                     self.current_chunk().emit_op_code(OpCode::LoadConstant(constant_reference), self.compilation_details_from_context(node));
                 } else {
@@ -557,7 +556,7 @@ impl Compiler {
             // In the native method handler we then perform string matching on the first argument to determine what to do.
             for (i, expr) in argumentsList.as_ref().unwrap().conditionalExpression_all().iter().enumerate() {
                 if i == 0 {
-                    let variable_identifier = argumentsList.as_ref().unwrap().conditionalExpression_all().get(0).unwrap().get_text();
+                    let variable_identifier = argument_text(argumentsList.as_ref().unwrap().conditionalExpression_all().get(0).unwrap());
                     let constant_reference = self.current_chunk().add_constant(Constant::String(variable_identifier));
                     self.current_chunk().emit_op_code(OpCode::LoadConstant(constant_reference), self.compilation_details_from_context(node));
                 } else {
@@ -596,7 +595,7 @@ impl Compiler {
             // custom "native" method which just load a global array refrence on the stack
             let last_code_op = self.current_chunk().last_op_code_index();
             if mem::discriminant(&self.current_chunk().get_op_code_at(last_code_op)) == mem::discriminant(&LoadGlobal) {
-                let mut array_name = argumentsList.as_ref().unwrap().conditionalExpression(0).as_ref().unwrap().get_text();
+                let mut array_name = argument_text(argumentsList.as_ref().unwrap().conditionalExpression(0).as_ref().unwrap());
                 if !array_name.contains('[') {
                     array_name = format!("{}[0]", array_name);
                 }
@@ -611,7 +610,7 @@ impl Compiler {
             // Code below transform array$ into array$[0] for load global.
             let last_code_op = self.current_chunk().last_op_code_index();
             if mem::discriminant(&self.current_chunk().get_op_code_at(last_code_op)) == mem::discriminant(&LoadGlobal) {
-                let mut array_name = argumentsList.as_ref().unwrap().conditionalExpression(0).as_ref().unwrap().get_text();
+                let mut array_name = argument_text(argumentsList.as_ref().unwrap().conditionalExpression(0).as_ref().unwrap());
                 if !array_name.contains('[') {
                     array_name = format!("{}[0]", array_name);
                 }
@@ -646,12 +645,21 @@ impl Compiler {
         if native.name == "close" {
             self.current_chunk().emit_op_code(OpCode::End, self.compilation_details_from_context(node));
         } else if native.name == "input" {
-            let variable_identifier = argumentsList.as_ref().unwrap().conditionalExpression_all().get(0).unwrap().get_text();
+            let variable_identifier = argument_text(argumentsList.as_ref().unwrap().conditionalExpression_all().get(0).unwrap());
             let constant_reference = self.current_chunk().add_constant(Constant::String(variable_identifier.clone()));
             let variable = Variable::from_string(&variable_identifier);
             self.current_chunk().add_dynamically_defined_variable(Vm::calculate_hash(&variable));
             self.current_chunk().emit_op_code(OpCode::AssignVariable(constant_reference), self.compilation_details_from_context(node));
         }
+    }
+
+    // The condition of if and while is a whole expression that starts with "("
+    fn visit_condition<'input>(&mut self, condition: &ConditionalExpressionContextAll<'input>) {
+        if condition.start().get_token_type() != rathenascriptlanglexer::LeftParen {
+            self.register_error(CompilationErrorType::Generic, condition, "Expected \"(\" before the condition.".to_string());
+            return;
+        }
+        self.visit_conditionalExpression(condition);
     }
 
     fn goto<'input>(&mut self, label: String, node: &(dyn RathenaScriptLangParserContext<'input> + 'input)) {
@@ -774,17 +782,6 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
             let reference = self.current_chunk().add_constant(Constant::Number(0));
             self.current_chunk().emit_op_code(LoadConstant(reference), self.compilation_details_from_context(ctx));
         }
-        if ctx.Identifier().is_some() {
-            let reference = self.current_chunk().add_constant(
-                Constant::String(
-                    ctx.Identifier().unwrap().symbol.text.deref().to_string()
-                ));
-            self.current_chunk().emit_op_code(OpCode::LoadConstant(reference), self.compilation_details_from_context(ctx));
-            self.current_chunk().emit_op_code(CallNative { reference: Vm::calculate_hash(&"loadconstant"), argument_count: 1 }, self.compilation_details_from_context(ctx));
-        }
-        if ctx.variable().is_some() {
-            self.visit_variable(ctx.variable().as_ref().unwrap());
-        }
     }
 
     fn visit_incrementThenLoad(&mut self, ctx: &IncrementThenLoadContext<'input>) {
@@ -808,6 +805,10 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
     }
 
     fn visit_loadThenIncrement(&mut self, ctx: &LoadThenIncrementContext<'input>) {
+        if ctx.IncrementOp().is_none() && ctx.DecrementOp().is_none() {
+            self.visit_variable(&ctx.variable().unwrap());
+            return;
+        }
         let variable = Self::build_variable(&ctx.variable().unwrap());
         if !variable.value_ref.value_type.is_number() {
             self.register_error(Type, ctx, format!("Operator \"{}\" is not allowed for String", if ctx.IncrementOp().is_some() { "++" } else { "--" }));
@@ -867,8 +868,8 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
         if native_name == "menu" {
             let argument_count = ctx.menuOptionText_all().len() as usize;
             ctx.menuOptionText_all().iter().for_each(|option_text_node| {
-                if option_text_node.String().is_some() {
-                    let constant_ref = self.current_chunk().add_constant(Constant::String(remove_quote_from_string(&option_text_node.String().as_ref().unwrap().symbol.text)));
+                if is_single_token(option_text_node.as_ref(), rathenascriptlanglexer::String) {
+                    let constant_ref = self.current_chunk().add_constant(Constant::String(remove_quote_from_string(&option_text_node.get_text())));
                     self.current_chunk().emit_op_code(LoadConstant(constant_ref), self.compilation_details_from_context(ctx));
                 } else {
                     self.visit_children(option_text_node.as_ref());
@@ -882,8 +883,8 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
             // When label is "-" we want to jump right after the menu
             let mut goto_op_code_indicies_to_update: Vec<usize> = vec![];
             for (i, options) in ctx.menuOptionText_all().iter().enumerate() {
-                let iter_count = if options.String().is_some() {
-                    options.String().as_ref().unwrap().symbol.text.split(':').count()
+                let iter_count = if is_single_token(options.as_ref(), rathenascriptlanglexer::String) {
+                    options.get_text().split(':').count()
                 } else {
                     1 // In case option text is an expression, we consider that returned String does not contains ":"
                 };
@@ -1247,24 +1248,22 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
     }
 
     fn visit_labeledStatement(&mut self, ctx: &LabeledStatementContext<'input>) {
-        if ctx.Label().is_some() {
-            let label_name = ctx.Label().unwrap().symbol.text.clone();
-            let label_name = label_name[0..label_name.len() - 1].to_string(); // remove ':' in label name
-            if !self.is_inside_a_main_function() {
-                self.register_error(LabelNotInMain, ctx,
-                                    format!("Label \"{}\" is declared in \"{}\" function scope but label should be declared in script scope only.",
-                                            label_name, self.current_declared_function().name));
-                return;
-            }
-            let label_start_index = self.current_chunk().next_op_code_index();
-            self.visit_children(ctx);
-            let label_end_index = self.current_chunk().last_op_code_index() + 1;
-            self.current_declared_function().insert_label(Label {
-                name: label_name,
-                first_op_code_index: label_start_index,
-                last_op_code_index: label_end_index,
-            });
+        let label_name_node = ctx.labelName().unwrap();
+        let label_name = label_name_node.get_text();
+        if !self.is_inside_a_main_function() {
+            self.register_error(LabelNotInMain, label_name_node.as_ref(),
+                                format!("Label \"{}\" is declared in \"{}\" function scope but label should be declared in script scope only.",
+                                        label_name, self.current_declared_function().name));
+            return;
         }
+        let label_start_index = self.current_chunk().next_op_code_index();
+        self.visit_children(ctx);
+        let label_end_index = self.current_chunk().last_op_code_index() + 1;
+        self.current_declared_function().insert_label(Label {
+            name: label_name,
+            first_op_code_index: label_start_index,
+            last_op_code_index: label_end_index,
+        });
     }
 
     fn visit_expressionStatement(&mut self, ctx: &ExpressionStatementContext<'input>) {
@@ -1303,7 +1302,7 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
 
     fn visit_selectionStatement(&mut self, ctx: &SelectionStatementContext<'input>) {
         if ctx.If().is_some() {
-            self.visit_conditionalExpression(ctx.conditionalExpression().as_ref().unwrap());
+            self.visit_condition(ctx.conditionalExpression().as_ref().unwrap());
             let if_index = self.current_chunk().emit_op_code(OpCode::If(0), self.compilation_details_from_context(ctx));
             self.visit_statement(ctx.statement(0).as_ref().unwrap());
             let jump_to_index = self.current_chunk().last_op_code_index() + 2;
@@ -1347,16 +1346,14 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
                 for (_j, label) in switch_labels.switchLabel_all().iter().enumerate() {
                     let last_op_code_index_before_case = self.current_chunk().last_op_code_index();
                     if label.Case().is_some() {
-                        match label.constantExpression().as_ref() {
-                            Some(constant_expression) => {
-                                self.visit_constantExpression(constant_expression);
-                            }
-                            _ => if let Some(label_expression) = label.Label() {
-                                // Load constant e.g: Job_novice
-                                let reference = self.current_chunk().add_constant(Constant::String(label_expression.get_text().replace(":", "")));
-                                self.current_chunk().emit_op_code(LoadConstant(reference), self.compilation_details_from_context(label.as_ref()));
-                                self.current_chunk().emit_op_code(LoadGlobal, self.compilation_details_from_context(label.as_ref()));
-                            }
+                        let constant_expression = label.constantExpression().unwrap();
+                        if is_single_token(constant_expression.as_ref(), rathenascriptlanglexer::Identifier) {
+                            // Load constant e.g: Job_novice
+                            let reference = self.current_chunk().add_constant(Constant::String(constant_expression.get_text()));
+                            self.current_chunk().emit_op_code(LoadConstant(reference), self.compilation_details_from_context(label.as_ref()));
+                            self.current_chunk().emit_op_code(LoadGlobal, self.compilation_details_from_context(label.as_ref()));
+                        } else {
+                            self.visit_constantExpression(&constant_expression);
                         }
                         case_condition_op_code_count.push(self.current_chunk().last_op_code_index() - last_op_code_index_before_case);
                         self.type_checker.drop_current_type(ctx);
@@ -1451,7 +1448,7 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
                 None
             };
             let while_start_index = self.current_chunk().next_op_code_index();
-            self.visit_conditionalExpression(ctx.conditionalExpression().as_ref().unwrap());
+            self.visit_condition(ctx.conditionalExpression().as_ref().unwrap());
             let while_if_index = self.current_chunk().emit_op_code(OpCode::If(0), self.compilation_details_from_context(ctx));
             if let Some(do_jump_index) = do_jump_index {
                 self.current_chunk().set_op_code_at(do_jump_index, OpCode::Jump(self.current_chunk().last_op_code_index() + 1));
@@ -1616,6 +1613,17 @@ fn parse_number_checked(num: &str) -> Option<i32> {
         digits.parse::<i64>()
     };
     i32::try_from(sign * value.ok()?).ok()
+}
+
+// In the statement "input (.@a);" the grammar reads "(.@a)" as the argument: gives ".@a"
+fn argument_text(argument: &ConditionalExpressionContextAll) -> String {
+    let text = argument.get_text();
+    text.strip_prefix('(').and_then(|text| text.strip_suffix(')')).unwrap_or(&text).to_string()
+}
+
+// Used for "case Job_Novice:" (Identifier) and for a menu option (String)
+fn is_single_token<'input>(node: &(dyn RathenaScriptLangParserContext<'input> + 'input), token_type: isize) -> bool {
+    node.start().get_token_type() == token_type && node.start().get_token_index() == node.stop().get_token_index()
 }
 
 fn remove_quote_from_string(string: &str) -> String {
