@@ -256,7 +256,7 @@ impl Compiler {
             for function in class.functions().iter() {
                 Self::update_goto_jump_index(self, class, function.as_ref());
             }
-            Self::add_hook_functions(class);
+            Self::add_label_functions(class);
             Self::check_called_function_are_defined(self, class);
         }
 
@@ -274,7 +274,7 @@ impl Compiler {
             for function in class.functions().iter() {
                 Self::update_goto_jump_index(&compiler, class, function.as_ref());
             }
-            Self::add_hook_functions(class);
+            Self::add_label_functions(class);
             Self::check_called_function_are_defined(&compiler, class);
         }
 
@@ -299,27 +299,27 @@ impl Compiler {
         }
     }
 
-    fn add_hook_functions(class: &ClassFile) {
-        if class.name == "_Global" {
-            return;
-        }
-        let functions = class.functions();
-        let main_function: &FunctionDefinition = functions.get(0).unwrap().borrow();
-        for hook_label in main_function.declared_labels().iter().filter(|label| HOOK_LABEL.contains(&label.name.as_str())
-            || main_function.callsub_contains(&label.name)) {
-            let chunk = main_function.chunk.chunk_from(hook_label.first_op_code_index);
-            class.add_function(FunctionDefinition::new_with_chunk(format!("_{}", hook_label.name), chunk));
+    fn add_label_functions(class: &ClassFile) {
+        let is_global = class.name == "_Global";
+        for script_function in class.functions().iter().filter(|function| class.script_function(function) == **function) {
+            for label in script_function.declared_labels().iter().filter(|label| !is_global && HOOK_LABEL.contains(&label.name.as_str())
+                || script_function.callsub_contains(&label.name)) {
+                let chunk = script_function.chunk.chunk_from(label.first_op_code_index);
+                class.add_function(FunctionDefinition::new_with_chunk(script_function.label_function_name(&label.name), chunk));
+            }
         }
     }
 
     fn update_goto_jump_index(compiler: &Compiler, class: &ClassFile, function: &FunctionDefinition) {
         let label_gotos_op_code = function.chunk.drop_goto_indices();
         for (label_name, indices) in label_gotos_op_code.iter() {
-            let maybe_label = class.get_label(label_name);
+            let script_function = class.script_function(function);
+            let is_script_function = script_function.as_ref() == function;
+            // A function written in a global function can be called from any script: it can't go back to the global function
+            let maybe_label = if is_script_function || class.name != "_Global" { script_function.get_label(label_name) } else { None };
             if let Some(label) = maybe_label {
-                let is_main_function = class.functions()[0].as_ref() == function;
                 // Goto leaves a function to go back to the main function
-                let op_code = if is_main_function { OpCode::Jump(label.first_op_code_index) } else { OpCode::Goto(label.first_op_code_index) };
+                let op_code = if is_script_function { OpCode::Jump(label.first_op_code_index) } else { OpCode::Goto(label.first_op_code_index) };
                 for (index, _) in indices {
                     function.chunk.set_op_code_at(*index, op_code.clone());
                 }
@@ -354,8 +354,8 @@ impl Compiler {
         self.current_class().current_declared_function().chunk.clone()
     }
 
-    fn is_inside_a_main_function(&self) -> bool {
-        self.current_class().is_inside_a_main_function()
+    fn current_script_function(&self) -> Rc<FunctionDefinition> {
+        self.current_class().script_function(&self.current_declared_function())
     }
 
     fn visible_functions(&self) -> Vec<String> {
@@ -402,7 +402,8 @@ impl Compiler {
     // A global function is compiled in the global class, wherever it is in the file
     fn compile_global_function(&mut self, name: String, details: CompilationDetail, body: &CompoundStatementContext) {
         let enclosing_class = mem::replace(&mut self.state.current_declared_class, 0);
-        self.compile_function(name, details, body);
+        let script_function_index = self.current_class().functions().len(); // the function itself
+        self.compile_function(name, details, body, script_function_index);
         self.state.current_declared_class = enclosing_class;
     }
 
@@ -416,7 +417,7 @@ impl Compiler {
         self.visit_compoundStatement(body);
     }
 
-    fn compile_function(&mut self, name: String, details: CompilationDetail, body: &CompoundStatementContext) {
+    fn compile_function(&mut self, name: String, details: CompilationDetail, body: &CompoundStatementContext, script_function_index: usize) {
         // the name itself, not error_key(): the function is not declared yet
         let error_key = if self.state.current_declared_class == 0 { name.clone() } else { self.current_class().name.clone() };
         if self.visible_functions().contains(&name) {
@@ -428,7 +429,7 @@ impl Compiler {
             return;
         }
         let enclosing_function_index = self.current_class().state.as_ref().unwrap().current_declared_function_index();
-        self.add_function_to_current_class(FunctionDefinition::new(name));
+        self.add_function_to_current_class(FunctionDefinition::new_in_script(name, script_function_index));
         self.visit_compoundStatement(body);
         // TODO: it won't work for all cases, to refactor
         self.current_declared_function().set_returned_type(self.type_checker.drop_current_type(body));
@@ -813,8 +814,9 @@ impl Compiler {
                 return;
             }
             if functionCallCtx.is_some() && functionCallCtx.as_ref().unwrap().Callsub().is_some() {
-                self.current_class().insert_callsub(function_or_native_name.clone());
-                function_or_native_name = format!("_{}", function_or_native_name);
+                let script_function = self.current_script_function();
+                script_function.insert_callsub(function_or_native_name.clone());
+                function_or_native_name = script_function.label_function_name(&function_or_native_name);
             }
             self.type_checker.remove_type(argument_count);
             self.current_class().add_called_function((function_or_native_name.clone(), self.compilation_details_from_context(node), self.error_key()));
@@ -1375,7 +1377,7 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
     fn visit_labeledStatement(&mut self, ctx: &LabeledStatementContext<'input>) {
         let label_name_node = ctx.labelName().unwrap();
         let label_name = label_name_node.get_text();
-        if !self.is_inside_a_main_function() {
+        if self.current_script_function() != self.current_declared_function() {
             self.register_error(LabelNotInMain, label_name_node.as_ref(),
                                 format!("Label \"{}\" is declared in \"{}\" function scope but label should be declared in script scope only.",
                                         label_name, self.current_declared_function().name));
@@ -1691,7 +1693,9 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
         if ctx.Script().is_some() {
             self.compile_global_function(function_name, details, ctx.compoundStatement().as_ref().unwrap());
         } else {
-            self.compile_function(function_name, details, ctx.compoundStatement().as_ref().unwrap());
+            // The script function of the enclosing function, 0 without enclosing function
+            let script_function_index = if self.current_class().functions().is_empty() { 0 } else { self.current_declared_function().script_function_index() };
+            self.compile_function(function_name, details, ctx.compoundStatement().as_ref().unwrap(), script_function_index);
         }
     }
 

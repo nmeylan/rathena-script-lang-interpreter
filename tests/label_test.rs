@@ -395,3 +395,61 @@ fn goto_in_a_function_called_by_a_hook_label_is_a_runtime_error() {
     // Then
     assert!(result.unwrap_err().message.contains("\"goto\" can't leave a function called from \"_OnInstanceInit\""));
 }
+
+#[test]
+fn labels_inside_global_functions() {
+    // Given
+    let events = Arc::new(Mutex::new(Vec::<(String, i32)>::new()));
+    let classes = compile(r#"
+    function script F_A {
+        callsub S_Dump, 1;
+        return;
+        S_Dump:
+            vm_dump_var("A", getarg(0));
+            return;
+    }
+    function script F_B {
+        .@i = 0;
+        L_Loop:
+            .@i += 1;
+            if (.@i < 3) goto L_Loop;
+        callsub S_Dump, .@i;
+        return;
+        S_Dump:
+            vm_dump_var("B", getarg(0));
+            return;
+    }
+    - script My class -1, {
+        F_A();
+        F_B();
+    }
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().push((e.name.clone(), e.value.number_value().unwrap())); }));
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    let (class_reference, instance_reference) = Vm::create_instance(vm.clone(), "Myclass".to_string(), Box::new(&vm_hook), vec![]).unwrap();
+    Vm::run_main_function(vm, class_reference, instance_reference, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(vec![("A".to_string(), 1), ("B".to_string(), 3)], *events.lock().unwrap());
+}
+
+#[test]
+fn goto_can_not_leave_a_function_written_in_a_global_function() {
+    // When
+    let result = compile(r#"
+    function script F_A {
+        go_end();
+        L_End:
+            return;
+        function go_end {
+            goto L_End;
+        }
+    }
+    "#, compiler::DebugFlag::None.value());
+    // Then
+    let errors = result.unwrap_err();
+    assert_eq!(1, errors.len());
+    assert_eq!("Undefined label \"L_End\"", errors[0].message);
+}

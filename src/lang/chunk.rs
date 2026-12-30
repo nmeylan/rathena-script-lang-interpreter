@@ -100,14 +100,9 @@ impl ClassFile {
         self.functions.borrow().get(i).unwrap().clone()
     }
 
-    pub fn is_inside_a_main_function(&self) -> bool {
-        self.state.as_ref().unwrap().current_declared_function_index() == 0
-    }
-
-    pub fn get_label(&self, label_name: &String) -> Option<Rc<Label>> {
-        let functions = self.functions.borrow();
-        let main_function: &Rc<FunctionDefinition> = functions.get(0).as_ref().unwrap();
-        main_function.get_label(label_name)
+    /// Function that holds the labels the given function can use: the main function, or the global function it is written in
+    pub fn script_function(&self, function: &FunctionDefinition) -> Rc<FunctionDefinition> {
+        self.functions.borrow()[function.script_function_index()].clone()
     }
 
     pub fn get_function_returned_type(&self, function_name: &String) -> Option<ValueType> {
@@ -117,12 +112,6 @@ impl ClassFile {
         } else {
             None
         }
-    }
-
-    pub fn insert_callsub(&self, label: String) {
-        let functions = self.functions.borrow();
-        let main_function = functions.get(0).unwrap();
-        main_function.insert_callsub(label);
     }
 
     pub fn load_variable(&self, variable: &Variable, scope: Scope) -> Result<u64, String> {
@@ -185,6 +174,14 @@ impl FunctionDefinition {
             returned_type: RefCell::new(None),
         }
     }
+    pub fn new_in_script(name: String, script_function_index: usize) -> Self {
+        Self {
+            name,
+            chunk: Default::default(),
+            state: Some(FunctionDefinitionState { script_function_index, ..Default::default() }),
+            returned_type: RefCell::new(None),
+        }
+    }
     pub fn new_with_chunk(name: String, chunk: Chunk) -> Self {
         Self {
             name,
@@ -214,6 +211,15 @@ impl FunctionDefinition {
         declared_labels.get(label_name).cloned()
     }
 
+    pub fn script_function_index(&self) -> usize {
+        self.state.as_ref().unwrap().script_function_index
+    }
+
+    /// Name of the function made from a label. Two global functions can have the same label
+    pub fn label_function_name(&self, label: &str) -> String {
+        if self.name == MAIN_FUNCTION { format!("_{}", label) } else { format!("_{}.{}", self.name, label) }
+    }
+
     pub fn set_returned_type(&self, returned_type: Option<ValueType>) {
         *self.returned_type.borrow_mut() = returned_type;
     }
@@ -223,6 +229,7 @@ impl FunctionDefinition {
 pub struct FunctionDefinitionState {
     declared_labels: RefCell<HashMap<String, Rc<Label>>>,
     callsub: RefCell<HashSet<String>>,
+    script_function_index: usize, // Index in the class, see ClassFile::script_function
 }
 
 #[derive(Debug, Serialize, Deserialize)]
