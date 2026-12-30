@@ -151,17 +151,27 @@ fn header_kind(line: &str) -> DeclarationKind<'_, usize> {
         };
     }
     if w2_lowercase == "shop" {
-        // As rAthena: a comma after the sprite, then a discount (yes, no, or a number as before) or an item
+        // As rAthena: a comma after the sprite, an optional discount (yes, no, or a number as before), then at least one item
         let Some((_, items)) = w4.split_once(',') else {
             return DeclarationKind::Unknown;
         };
-        let first_item = items.split(',').next().unwrap().trim();
-        if !first_item.contains(':') && !first_item.eq_ignore_ascii_case("yes") && !first_item.eq_ignore_ascii_case("no") && first_item.parse::<i32>().is_err() {
+        let mut entries = items.split(',').peekable();
+        // The spaces are kept, as rAthena does
+        entries.next_if(|entry| !entry.contains(':') && (entry.eq_ignore_ascii_case("yes") || entry.eq_ignore_ascii_case("no") || entry.parse::<i32>().is_ok()));
+        if entries.peek().is_none() || !entries.all(|entry| shop_item(entry).is_some()) {
             return DeclarationKind::Unknown;
         }
         return DeclarationKind::Shop { location, name: w3, sprite, items };
     }
     DeclarationKind::Unknown
+}
+
+/// Item and price of a shop entry "item:price". As rAthena's sscanf, spaces before each number are accepted and what follows the price is ignored, e.g. a comment.
+pub(crate) fn shop_item(entry: &str) -> Option<(i32, i32)> {
+    let (item, price) = entry.split_once(':')?;
+    let price = price.trim_start();
+    let price_end = price.char_indices().find(|(index, c)| !(c.is_ascii_digit() || (*index == 0 && *c == '-'))).map_or(price.len(), |(index, _)| index);
+    Some((item.trim_start().parse().ok()?, price[..price_end].parse().ok()?))
 }
 
 /// "map,x,y,dir". What follows dir is ignored, as in rAthena.

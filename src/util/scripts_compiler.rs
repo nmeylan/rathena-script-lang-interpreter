@@ -7,7 +7,7 @@ use crate::lang::chunk::ClassFile;
 use crate::lang::compiler::Compiler;
 use crate::lang::error::CompilationError;
 use crate::util::file::read_script_file;
-use crate::util::script_file::{declarations, DeclarationKind, Location, UniqueNames};
+use crate::util::script_file::{declarations, DeclarationKind, Location, shop_item, UniqueNames};
 
 /// State of an npc when the server starts, e.g: script(CLOAKED)
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -125,18 +125,16 @@ fn script_state(state: &str) -> Option<ScriptState> {
 /// Discount (-1 when absent), then each item and its price. `items` is e.g. "yes,501:-1,502:50"
 fn shop_arguments(items: &str) -> Vec<Value> {
     let mut entries = items.split(',').peekable();
+    // The items are checked when the file is split
     let discount = match entries.next_if(|entry| !entry.contains(':')) {
-        Some(discount) if discount.trim().eq_ignore_ascii_case("yes") => 1,
-        Some(discount) if discount.trim().eq_ignore_ascii_case("no") => 0,
-        Some(discount) => discount.trim().parse::<i32>().unwrap_or(-1),
+        Some(discount) if discount.eq_ignore_ascii_case("yes") => 1,
+        Some(discount) if discount.eq_ignore_ascii_case("no") => 0,
+        Some(discount) => discount.parse::<i32>().unwrap(),
         None => -1,
     };
     let mut arguments = vec![Value::new_number(discount)];
     for entry in entries {
-        // A comment can follow the last price
-        let Some((item, price)) = entry.split_once(':') else { break; };
-        let price_end = price.char_indices().find(|(index, c)| !(c.is_ascii_digit() || (*index == 0 && *c == '-'))).map_or(price.len(), |(index, _)| index);
-        let (Ok(item), Ok(price)) = (item.trim().parse::<i32>(), price[..price_end].parse::<i32>()) else { break; };
+        let (item, price) = shop_item(entry).unwrap();
         arguments.push(Value::new_number(item));
         arguments.push(Value::new_number(price));
     }

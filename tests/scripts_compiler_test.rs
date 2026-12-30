@@ -115,6 +115,11 @@ fn unknown_line_is_an_error_of_the_file() {
 prontera,2,2,4	script	Good	111,{
     close;
 }
+-	shop	BadDiscount	83,abc,501:10
+prontera,3,3,4	shop	BadItem	83,abc:1,501:10
+prontera,4,4,4	shop	NoItem	83,yes
+prontera,5,5,4	shop	SpaceInDiscount	83, yes,501:10
+prontera,6,6,4	shop	GoodShop	83,yes,501:10
 "#);
     let file_name = path.to_str().unwrap().to_string();
     // When
@@ -122,11 +127,10 @@ prontera,2,2,4	script	Good	111,{
     // Then
     assert_eq!(vec![&file_name], errors.keys().collect::<Vec<&String>>());
     let file_errors = errors.get(&file_name).unwrap();
-    assert_eq!(1, file_errors.len());
-    assert!(matches!(file_errors[0].error_type, CompilationErrorType::Syntax), "{:?}", file_errors[0]);
-    assert_eq!(1, file_errors[0].details.start_line);
+    assert!(file_errors.iter().all(|error| matches!(error.error_type, CompilationErrorType::Syntax)), "{:?}", file_errors);
+    assert_eq!(vec![1, 7, 8, 9, 10], file_errors.iter().map(|error| error.details.start_line).collect::<Vec<usize>>());
     assert!(classes.iter().any(|class| class.name == "Good"));
-    assert_eq!(vec!["Good"], scripts.iter().map(|script| script.class_name.as_str()).collect::<Vec<&str>>());
+    assert_eq!(vec!["Good", "GoodShop"], scripts.iter().map(|script| script.name.as_str()).collect::<Vec<&str>>());
 }
 
 #[test]
