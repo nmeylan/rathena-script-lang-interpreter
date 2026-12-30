@@ -419,7 +419,6 @@ impl Chunk {
 pub enum OpCode {
     LoadConstant(u64),
     LoadValue, // Read reference from stack, push its constant reference to the stack
-    Duplicate, // Push a copy of the entry on top of the stack
     StoreGlobal,
     LoadGlobal,
     // To handle edge case for function using variable reference. Some function takes variable (not variable name) which should be evaluated as variable ref
@@ -462,6 +461,7 @@ pub enum OpCode {
     End,
     Command,
     Noop, // Use by compiler in case it need to remove already generated op code. WE can't remove them as we may break jump index, so we replace with noop
+    Duplicate, // Push a copy of the entry on top of the stack. Last variant: stored chunks encode op codes by position
 }
 
 #[derive(Debug, Clone, Hash, Serialize, Deserialize)]

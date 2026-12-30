@@ -450,4 +450,14 @@ fn setarray_with_getd() {
     assert_eq!(2, events.lock().unwrap().get("q2_size").unwrap().value.number_value().unwrap().clone());
     assert_eq!(4, events.lock().unwrap().get("v0").unwrap().value.number_value().unwrap().clone());
     assert_eq!(1, events.lock().unwrap().get("v_size").unwrap().value.number_value().unwrap().clone());
+    // A plain setarray on a text variable without index is not a setarray with getd
+    let script = compile_script(r#"
+    setarray .@m$, "x", "y";
+"#, compiler::DebugFlag::None.value()).unwrap();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    let vm_hook = VmHook::new( Box::new(|_| {}));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    let runtime_error = Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).err().unwrap();
+    assert!(runtime_error.to_string().starts_with("setarray first argument should be array name"));
+    assert!(vm_hook.global_variable_store.lock().unwrap().is_empty());
 }

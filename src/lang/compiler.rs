@@ -662,7 +662,8 @@ impl Compiler {
         self.visit_conditionalExpression(condition);
     }
 
-    // set(getd(expr), value) is compiled into setd(expr, value), setarray getd(expr), value, other values... into setarray(expr, value, other values...)
+    // set(getd(expr), value) is compiled into setd(expr, value), setarray getd(expr), value, other values... into setd(expr, value, other values..., 1)
+    // The last argument of the setarray form only tells setd that it is a setarray
     // Returns false when the function is not "getd" with a single argument
     fn visit_setd<'input>(&mut self, node: &(dyn RathenaScriptLangParserContext<'input> + 'input), function_call: &FunctionCallExpressionContextAll<'input>,
                           value: &ConditionalExpressionContextAll<'input>, other_values: Option<Rc<ArgumentExpressionListContextAll<'input>>>, is_setarray: bool) -> bool {
@@ -685,8 +686,14 @@ impl Compiler {
         if setd_variable_expression.starts_with(&format!("\"{}", &Scope::Local.prefix())) {
             self.current_chunk().add_local_setd(Vm::calculate_hash(&setd_variable_expression))
         }
-        let native_name = if is_setarray { "setarray" } else { "setd" };
-        self.current_chunk().emit_op_code(CallNative { reference: Vm::calculate_hash(&native_name), argument_count: 2 + other_values_count }, self.compilation_details_from_context(node));
+        let mut argument_count = 2 + other_values_count;
+        if is_setarray {
+            let reference = self.current_chunk().add_constant(Constant::Number(1));
+            self.current_chunk().emit_op_code(LoadConstant(reference), self.compilation_details_from_context(node));
+            argument_count += 1;
+        }
+        let native_name = "setd";
+        self.current_chunk().emit_op_code(CallNative { reference: Vm::calculate_hash(&native_name), argument_count }, self.compilation_details_from_context(node));
         true
     }
 
