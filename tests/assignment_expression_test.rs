@@ -442,3 +442,35 @@ fn variables_with_same_name_and_different_type() {
         }
     }
 }
+
+#[test]
+fn variable_name_starting_with_a_digit_or_reserved_word() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    .@3rd = 3;
+    $2012_x = 2012;
+    .@end = 5;
+    .@end = .@end + 1;
+    .@shop$ = "shop";
+    explode(.@2nd$, "a:b", ":");
+    vm_dump_var("3rd", .@3rd);
+    vm_dump_var("2012_x", $2012_x);
+    vm_dump_var("end", .@end);
+    vm_dump_var("shop", .@shop$);
+    vm_dump_var("2nd", .@2nd$[1]);
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    let events = events.lock().unwrap();
+    assert_eq!(Value::new_number(3), events.get("3rd").unwrap().value);
+    assert_eq!(Value::new_number(2012), events.get("2012_x").unwrap().value);
+    assert_eq!(Value::new_number(6), events.get("end").unwrap().value);
+    assert_eq!(Value::new_string("shop".to_string()), events.get("shop").unwrap().value);
+    assert_eq!("b", events.get("2nd").unwrap().value.string_value().unwrap());
+}

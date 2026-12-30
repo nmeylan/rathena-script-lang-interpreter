@@ -14,6 +14,7 @@ use antlr_rust::error_listener::ErrorListener;
 use antlr_rust::errors::ANTLRError;
 use antlr_rust::InputStream;
 use antlr_rust::Parser;
+use antlr_rust::parser_rule_context::ParserRuleContext;
 use antlr_rust::recognizer::Recognizer;
 use antlr_rust::token_factory::TokenFactory;
 use antlr_rust::token::Token;
@@ -29,7 +30,7 @@ use crate::lang::noop_hasher::NoopHasher;
 use crate::lang::type_checker::TypeChecker;
 use crate::lang::value::{*};
 use crate::lang::vm::{NATIVE_FUNCTIONS, NativeFunction, Vm};
-use crate::parser::rathenascriptlanglexer::{*};
+use crate::parser::rathenascriptlanglexer::{self, *};
 use crate::parser::rathenascriptlangparser::{*};
 use crate::parser::rathenascriptlangvisitor::{*};
 use crate::util::file::read_script_file;
@@ -466,8 +467,7 @@ impl Compiler {
 
     fn build_variable(ctx: &VariableContext) -> Variable {
         let scope = Self::get_variable_scope(ctx);
-        let variable_name = ctx.variable_name().unwrap();
-        let name = variable_name.get_child(0).as_ref().unwrap().get_text();
+        let name = ctx.variable_name().map_or_else(|| ctx.reserved_name().unwrap().get_text(), |variable_name| variable_name.get_text());
         Variable {
             value_ref: Variable::variable_value(ctx.Dollar().is_some(), ctx.LeftBracket().is_some()),
             name,
@@ -572,7 +572,7 @@ impl Compiler {
                     let variable_identifier = expr.get_text();
                     let name = variable_identifier.trim_start_matches(['.', '@', '$', '#', '\'']);
                     let name = name.strip_suffix('$').unwrap_or(name);
-                    if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    if name.is_empty() || expr.start().get_token_type() == rathenascriptlanglexer::Number || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                         self.register_error(CompilationErrorType::Generic, expr.as_ref(), format!("{} writes to \"{}\", expected a variable name without index.", native.name, variable_identifier));
                         return;
                     }
@@ -757,11 +757,10 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
             self.current_chunk().emit_op_code(LoadConstant(reference), self.compilation_details_from_context(ctx));
         }
         if ctx.Number().is_some() {
-            let number_value = &ctx.Number().unwrap().symbol.text;
-            let mut value: i32 = parse_number(number_value.clone());
-            if ctx.Minus().is_some() {
-                value *= -1;
-            }
+            let Some(value) = parse_number_checked(&ctx.get_text()) else {
+                self.register_error(CompilationErrorType::Generic, ctx, format!("Number \"{}\" does not fit in 32 bits.", ctx.get_text()));
+                return;
+            };
             let reference = self.current_chunk().add_constant(Constant::Number(value));
             self.type_checker.add_current_assigment_type(ValueType::Number, ctx);
             self.current_chunk().emit_op_code(LoadConstant(reference), self.compilation_details_from_context(ctx));
@@ -1605,15 +1604,18 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
 }
 
 pub fn parse_number(num: Cow<str>) -> i32 {
-    let maybe_i32 = if num.starts_with("0x") || num.starts_with("0X") {
-        i32::from_str_radix(&num.as_ref()[2..], 16)
+    parse_number_checked(&num).unwrap_or_else(|| panic!("Expected number to be i32, but was {}", num))
+}
+
+/// None when the number does not fit in 32 bits
+fn parse_number_checked(num: &str) -> Option<i32> {
+    let (sign, digits) = num.strip_prefix('-').map_or((1, num), |digits| (-1, digits));
+    let value = if digits.starts_with("0x") || digits.starts_with("0X") {
+        i64::from_str_radix(&digits[2..], 16)
     } else {
-        num.parse::<i32>()
+        digits.parse::<i64>()
     };
-    if maybe_i32.is_err() {
-        panic!("Expected number to be i32, but was {} due to {}", num, maybe_i32.err().unwrap());
-    }
-    maybe_i32.unwrap()
+    i32::try_from(sign * value.ok()?).ok()
 }
 
 fn remove_quote_from_string(string: &str) -> String {

@@ -353,3 +353,36 @@ fn unary_minus_negates_its_operand() {
     assert_eq!(-5, events.lock().unwrap().get("e").unwrap().value.number_value().unwrap().clone());
     assert_eq!(-5, events.lock().unwrap().get("f").unwrap().value.number_value().unwrap().clone());
 }
+
+#[test]
+fn hexadecimal_number() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let script = compile_script(r#"
+    vm_dump_var("a", 0xFF0000);
+    vm_dump_var("b", -0x10);
+    vm_dump_var("c", -2147483648);
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), script, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(16711680, events.lock().unwrap().get("a").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(-16, events.lock().unwrap().get("b").unwrap().value.number_value().unwrap().clone());
+    assert_eq!(-2147483648, events.lock().unwrap().get("c").unwrap().value.number_value().unwrap().clone());
+}
+
+#[test]
+fn number_over_32_bits_is_an_error() {
+    // Given
+    let script = r#".@a = 0xFFFFFFFF;"#;
+    // When
+    let result = compile_script(script, compiler::DebugFlag::None.value());
+    // Then
+    let errors = result.err().unwrap();
+    assert_eq!(1, errors.len());
+    assert!(errors[0].message().starts_with("Number \"0xFFFFFFFF\" does not fit in 32 bits.\n"), "{}", errors[0].message());
+}

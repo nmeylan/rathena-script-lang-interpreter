@@ -280,8 +280,13 @@ npcShopPrice
 scope_specifier
   :  '@' | '$' | '$@' | '.' | '.@' | '\'' | '#' | '##';
 variable
-  : scope_specifier? variable_name '$'? ('[' conditionalExpression ']')?
+  : (scope_specifier (variable_name | reserved_name) | variable_name) '$'? ('[' conditionalExpression ']')?
   ;
+// Words that name a variable only after a scope specifier, e.g: .@end, .@1
+reserved_name
+  : Number | If | Else | End | Set | For | While | Do | Goto | Return | Switch | Case | Function | Break
+  | Callfunc | Callsub | Eof | Setarray | Copyarray | True | False | Close | Close2 | Script | Declare
+  | 'continue' | 'shop' | 'duplicate';
 variable_name
   : (Identifier | Menu | Next);
 
@@ -369,7 +374,9 @@ Script: 'script';
 Declare: 'declare';
 
 // Literal
-Identifier : (Letter | Digit '_' Letter) (Letter | Digit)*;
+// Before Identifier: when both match the same text (e.g: 0xFF), the first rule wins
+Number : Digit+ | '0'[xX][0-9a-fA-F]+;
+Identifier : Digit* Letter (Letter | Digit)*;
 
 Label : Identifier ':';
 
@@ -377,8 +384,6 @@ String : '"' ( '\\"' | . )*? '"' ;
 fragment Escape : '\\' ( '\'' | '\\' );
 fragment Digit : [0-9];
 fragment Letter : [A-Za-z_];
-
-Number : Digit+ | '0'[xX][a-fA-F]+;
 
 Whitespace
     :   [ \t]+

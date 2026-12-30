@@ -685,6 +685,16 @@ fn enter_variable(&mut self, _ctx: &VariableContext<'input>) { }
  */
 fn exit_variable(&mut self, _ctx: &VariableContext<'input>) { }
 /**
+ * Enter a parse tree produced by {@link RathenaScriptLangParser#reserved_name}.
+ * @param ctx the parse tree
+ */
+fn enter_reserved_name(&mut self, _ctx: &Reserved_nameContext<'input>) { }
+/**
+ * Exit a parse tree produced by {@link RathenaScriptLangParser#reserved_name}.
+ * @param ctx the parse tree
+ */
+fn exit_reserved_name(&mut self, _ctx: &Reserved_nameContext<'input>) { }
+/**
  * Enter a parse tree produced by {@link RathenaScriptLangParser#variable_name}.
  * @param ctx the parse tree
  */

@@ -418,6 +418,12 @@ pub trait RathenaScriptLangVisitor<'input>: ParseTreeVisitor<'input,RathenaScrip
 	fn visit_variable(&mut self, ctx: &VariableContext<'input>) { self.visit_children(ctx) }
 
 	/**
+	 * Visit a parse tree produced by {@link RathenaScriptLangParser#reserved_name}.
+	 * @param ctx the parse tree
+	 */
+	fn visit_reserved_name(&mut self, ctx: &Reserved_nameContext<'input>) { self.visit_children(ctx) }
+
+	/**
 	 * Visit a parse tree produced by {@link RathenaScriptLangParser#variable_name}.
 	 * @param ctx the parse tree
 	 */
@@ -971,6 +977,14 @@ pub trait RathenaScriptLangVisitorCompat<'input>:ParseTreeVisitorCompat<'input, 
 		}
 
 	/**
+	 * Visit a parse tree produced by {@link RathenaScriptLangParser#reserved_name}.
+	 * @param ctx the parse tree
+	 */
+		fn visit_reserved_name(&mut self, ctx: &Reserved_nameContext<'input>) -> Self::Return {
+			self.visit_children(ctx)
+		}
+
+	/**
 	 * Visit a parse tree produced by {@link RathenaScriptLangParser#variable_name}.
 	 * @param ctx the parse tree
 	 */
@@ -1321,6 +1335,11 @@ where
 
 	fn visit_variable(&mut self, ctx: &VariableContext<'input>){
 		let result = <Self as RathenaScriptLangVisitorCompat>::visit_variable(self, ctx);
+        *<Self as ParseTreeVisitorCompat>::temp_result(self) = result;
+	}
+
+	fn visit_reserved_name(&mut self, ctx: &Reserved_nameContext<'input>){
+		let result = <Self as RathenaScriptLangVisitorCompat>::visit_reserved_name(self, ctx);
         *<Self as ParseTreeVisitorCompat>::temp_result(self) = result;
 	}
 
