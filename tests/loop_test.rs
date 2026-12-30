@@ -364,6 +364,32 @@ fn continue_should_go_to_the_next_pass() {
 }
 
 #[test]
+fn do_condition_uses_a_variable_first_set_in_the_body() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let classes = compile_script(r#"
+    .@passes = 0;
+    .@sum = 0;
+    do {
+        .@pass = .@passes + 1;
+        .@passes += 1;
+        if (.@pass == 2) continue;
+        .@sum += .@pass;
+    } while (.@pass < 3);
+    vm_dump_locals();
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(3, events.lock().unwrap().get("passes").unwrap().value.number_value().unwrap());
+    assert_eq!(4, events.lock().unwrap().get("sum").unwrap().value.number_value().unwrap());
+}
+
+#[test]
 fn break_and_continue_apply_to_the_closest_block() {
     // Given
     let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));

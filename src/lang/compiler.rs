@@ -1579,18 +1579,22 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
                 self.current_chunk().set_op_code_at(for_if_index, OpCode::If(for_statement_end + 1));
             }
             self.update_loop_jump_indices(&block_state, for_next_pass_index, for_statement_end + 1);
+        } else if ctx.Do().is_some() {
+            let do_start_index = self.current_chunk().next_op_code_index();
+            self.current_chunk().add_new_block_state(true);
+            self.visit_statement(ctx.statement().as_ref().unwrap());
+            let block_state = self.current_chunk().drop_block_state();
+            let do_condition_index = self.current_chunk().next_op_code_index();
+            self.type_checker.reset_state(); // Types left by the loop body
+            self.visit_condition(ctx.conditionalExpression().as_ref().unwrap());
+            let do_if_index = self.current_chunk().emit_op_code(OpCode::If(0), self.compilation_details_from_context(ctx));
+            let do_statement_end = self.current_chunk().emit_op_code(OpCode::Jump(do_start_index), self.compilation_details_from_context(ctx));
+            self.current_chunk().set_op_code_at(do_if_index, OpCode::If(do_statement_end + 1));
+            self.update_loop_jump_indices(&block_state, do_condition_index, do_statement_end + 1);
         } else if ctx.While().is_some() {
-            let do_jump_index = if ctx.Do().is_some() {
-                Some(self.current_chunk().emit_op_code(OpCode::Jump(0), self.compilation_details_from_context(ctx)))
-            } else {
-                None
-            };
             let while_start_index = self.current_chunk().next_op_code_index();
             self.visit_condition(ctx.conditionalExpression().as_ref().unwrap());
             let while_if_index = self.current_chunk().emit_op_code(OpCode::If(0), self.compilation_details_from_context(ctx));
-            if let Some(do_jump_index) = do_jump_index {
-                self.current_chunk().set_op_code_at(do_jump_index, OpCode::Jump(self.current_chunk().last_op_code_index() + 1));
-            }
             self.current_chunk().add_new_block_state(true);
             self.visit_statement(ctx.statement().as_ref().unwrap());
             let block_state = self.current_chunk().drop_block_state();
