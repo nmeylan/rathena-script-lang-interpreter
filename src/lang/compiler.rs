@@ -1386,6 +1386,14 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
         self.visit_conditionalExpression(ctx.conditionalExpression().as_ref().unwrap());
         let switch_block = ctx.switchBlock();
         let switch_block = switch_block.as_ref().unwrap();
+        if let Some(statements) = switch_block.blockItemList() {
+            // Statements before the first case can leave values on the stack: keep the switch value in a hidden variable, like "$@__SW" in rAthena
+            let is_string = self.type_checker.pop_expression_type().is_some_and(|(value_type, _)| value_type.is_some_and(|value_type| value_type.is_string()));
+            let variable = Variable { name: format!("__SW{}", self.current_chunk().next_op_code_index()), scope: Scope::Local, value_ref: Variable::variable_value(is_string, false) };
+            self.store_variable(ctx, variable.clone(), false);
+            self.visit_blockItemList(&statements);
+            self.current_chunk().emit_op_code(LoadLocal(Vm::calculate_hash(&variable)), self.compilation_details_from_context(ctx));
+        }
         /*
          * 1. we collect all case statement and generate an if/else if/else block, with goto in their body.
          *   goto index will be case statement block.
@@ -1434,29 +1442,22 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
             for goto_index in goto_op_code_indices_to_update.get(&i).unwrap().iter() {
                 self.current_chunk().set_op_code_at(*goto_index, OpCode::Jump(self.current_chunk().last_op_code_index() + 1));
             }
-            let block_item_list = switch_block_group.blockItemList();
-            let block_item_list = block_item_list.as_ref().unwrap();
-            self.visit_blockItemList(block_item_list);
+            if let Some(block_item_list) = switch_block_group.blockItemList() {
+                self.visit_blockItemList(&block_item_list);
+            }
         }
         /*
          * 3.Update all case "if" op_code to jump after to next case when not match
         */
-        let end_of_switch_op_code = self.current_chunk().last_op_code_index();
-        let mut i = 0;
-        loop {
-            if i >= if_op_code_indices_to_update.len() - 1 {
-                if let Some(default_index) = default_index {
-                    // Last if to be updated to jump to default label
-                    self.current_chunk().set_op_code_at(if_op_code_indices_to_update[i], OpCode::If(default_index));
-                } else {
-                    // Last if to be updated to jump to end of switch
-                    self.current_chunk().set_op_code_at(if_op_code_indices_to_update[i], OpCode::If(end_of_switch_op_code + 1));
-                }
-                break;
-            }
-            // "If" is updated to jump to next if, when not match
-            self.current_chunk().set_op_code_at(if_op_code_indices_to_update[i], OpCode::If(if_op_code_indices_to_update[i + 1] - case_condition_op_code_count[i + 1] - 1));
-            i += 1;
+        let after_switch_index = self.current_chunk().next_op_code_index();
+        for (i, if_index) in if_op_code_indices_to_update.iter().enumerate() {
+            let jump_to_index = match if_op_code_indices_to_update.get(i + 1) {
+                // "If" is updated to jump to next if, when not match
+                Some(next_if_index) => next_if_index - case_condition_op_code_count[i + 1] - 1,
+                // Last if to be updated to jump to default label, or to end of switch
+                None => default_index.unwrap_or(after_switch_index),
+            };
+            self.current_chunk().set_op_code_at(*if_index, OpCode::If(jump_to_index));
         }
         let block_state = self.current_chunk().drop_block_state();
 

@@ -195,11 +195,11 @@ switchStatement
 	;
 
 switchBlock
-	:	'{' switchBlockStatementGroup* '}'
+	:	'{' blockItemList? switchBlockStatementGroup* '}'
 	;
 
 switchBlockStatementGroup
-	:	switchLabels blockItemList
+	:	switchLabels blockItemList?
 	;
 
 switchLabels
