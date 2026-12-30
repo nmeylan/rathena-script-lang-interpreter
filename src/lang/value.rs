@@ -413,10 +413,10 @@ impl Variable {
     pub fn from_string(string: &String) -> Self {
         let (scope, scope_len) = if string.starts_with(&Scope::Local.prefix()) {
             (Scope::Local, Scope::Local.prefix().len())
-        } else if string.starts_with(&Scope::Server.prefix()) {
-            (Scope::Server, Scope::Server.prefix().len())
         } else if string.starts_with(&Scope::ServerTemporary.prefix()) {
             (Scope::ServerTemporary, Scope::ServerTemporary.prefix().len())
+        } else if string.starts_with(&Scope::Server.prefix()) {
+            (Scope::Server, Scope::Server.prefix().len())
         } else if string.starts_with(&Scope::Npc.prefix()) {
             (Scope::Npc, Scope::Npc.prefix().len())
         } else if string.starts_with(&Scope::Instance.prefix()) {

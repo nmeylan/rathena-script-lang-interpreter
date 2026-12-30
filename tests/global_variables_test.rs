@@ -210,3 +210,55 @@ fn getd_global_array_element() {
     assert_eq!(2, events.lock().unwrap().get("a1").unwrap().value.number_value().unwrap());
     assert_eq!(0, events.lock().unwrap().get("a0").unwrap().value.number_value().unwrap());
 }
+
+#[test]
+fn variables_with_a_two_character_prefix() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let classes = compile_script(r###"
+    $a = 1;
+    $@a = 2;
+    #a = 3;
+    ##a = 4;
+    $b[1] = 10;
+    $@b[1] = 20;
+    #b[1] = 30;
+    ##b[1] = 40;
+    vm_dump_var("$a", $a);
+    vm_dump_var("$@a", $@a);
+    vm_dump_var("#a", #a);
+    vm_dump_var("##a", ##a);
+    vm_dump_var("$b", $b[1]);
+    vm_dump_var("$@b", $@b[1]);
+    vm_dump_var("#b", #b[1]);
+    vm_dump_var("##b", ##b[1]);
+    vm_dump_var("getd $a", getd("$a"));
+    vm_dump_var("getd $@a", getd("$@a"));
+    vm_dump_var("getd #a", getd("#a"));
+    vm_dump_var("getd ##a", getd("##a"));
+    vm_dump_var("getd $b", getd("$b[1]"));
+    vm_dump_var("getd $@b", getd("$@b[1]"));
+    vm_dump_var("getd #b", getd("#b[1]"));
+    vm_dump_var("getd ##b", getd("##b[1]"));
+    "###, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    let vm_hook = VmHook::new(Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    // When
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    for (name, value) in [("$a", 1), ("$@a", 2), ("#a", 3), ("##a", 4), ("$b", 10), ("$@b", 20), ("#b", 30), ("##b", 40)] {
+        assert_eq!(value, events.lock().unwrap().get(name).unwrap().value.number_value().unwrap(), "{}", name);
+        assert_eq!(value, events.lock().unwrap().get(&format!("getd {}", name)).unwrap().value.number_value().unwrap(), "getd {}", name);
+    }
+    let mut store = vm_hook.global_variable_store.lock().unwrap().iter()
+        .map(|entry| (entry.name.clone(), entry.scope.clone(), entry.index, entry.value.number_value().unwrap()))
+        .collect::<Vec<(String, String, Option<usize>, i32)>>();
+    store.sort();
+    let mut expected = [("$a", "server_permanent", None, 1), ("$@a", "server_temporary", None, 2), ("#a", "account_permanent", None, 3), ("##a", "account_permanent", None, 4),
+        ("b", "server_permanent", Some(1), 10), ("b", "server_temporary", Some(1), 20), ("b", "account_permanent", Some(1), 30), ("#b", "account_permanent", Some(1), 40)]
+        .iter().map(|(name, scope, index, value)| (name.to_string(), scope.to_string(), *index, *value)).collect::<Vec<(String, String, Option<usize>, i32)>>();
+    expected.sort();
+    assert_eq!(expected, store);
+}

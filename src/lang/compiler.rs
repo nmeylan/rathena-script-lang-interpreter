@@ -522,7 +522,11 @@ impl Compiler {
 
     fn build_variable(ctx: &VariableContext) -> Variable {
         let scope = Self::get_variable_scope(ctx);
-        let name = ctx.variable_name().map_or_else(|| ctx.reserved_name().unwrap().get_text(), |variable_name| variable_name.get_text());
+        let mut name = ctx.variable_name().map_or_else(|| ctx.reserved_name().unwrap().get_text(), |variable_name| variable_name.get_text());
+        if ctx.scope_specifier().is_some_and(|scope_specifier| scope_specifier.DoubleSharp().is_some()) {
+            // ##a and #a have the same scope: the name keeps the second #, as in Variable::from_string
+            name.insert(0, '#');
+        }
         Variable {
             value_ref: Variable::variable_value(ctx.Dollar().is_some(), ctx.LeftBracket().is_some()),
             name,
