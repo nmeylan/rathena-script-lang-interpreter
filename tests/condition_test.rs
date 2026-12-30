@@ -575,3 +575,39 @@ fn switch_with_only_default_and_empty_last_default() {
     assert!(events.lock().unwrap().get("c").is_none());
     assert_eq!(String::from("after switch"), events.lock().unwrap().get("d").unwrap().value.string_value().unwrap().clone());
 }
+
+#[test]
+fn switch_with_default_before_the_cases() {
+    // Given
+    let events = Arc::new(Mutex::new(HashMap::<String, Event>::new()));
+    let classes = compile_script(r#"
+    function run_switch {
+        .@r$ = "";
+        switch (getarg(0)) {
+        default:
+            .@r$ = .@r$ + "default ";
+        case 2:
+            .@r$ = .@r$ + "case 2";
+            break;
+        case 3:
+            .@r$ = .@r$ + "case 3";
+            break;
+        }
+        return .@r$;
+    }
+    .@one$ = run_switch(1);
+    .@two$ = run_switch(2);
+    .@three$ = run_switch(3);
+    vm_dump_locals();
+    "#, compiler::DebugFlag::None.value()).unwrap();
+    let events_clone = events.clone();
+    let vm = crate::common::setup_vm(DebugFlag::None.value());
+    // When
+    let vm_hook = VmHook::new( Box::new(move |e| { events_clone.lock().unwrap().insert(e.name.clone(), e); }));
+    Vm::bootstrap(vm.clone(), classes, Box::new(&vm_hook));
+    Vm::execute_main_script(vm, Box::new(&vm_hook), vec![]).unwrap();
+    // Then
+    assert_eq!(String::from("default case 2"), events.lock().unwrap().get("one").unwrap().value.string_value().unwrap().clone());
+    assert_eq!(String::from("case 2"), events.lock().unwrap().get("two").unwrap().value.string_value().unwrap().clone());
+    assert_eq!(String::from("case 3"), events.lock().unwrap().get("three").unwrap().value.string_value().unwrap().clone());
+}

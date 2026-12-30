@@ -1524,7 +1524,7 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
          */
         let mut if_op_code_indices_to_update: Vec<usize> = vec![];
         let mut case_condition_op_code_count: Vec<usize> = vec![];
-        let mut default_index: Option<usize> = None;
+        let mut default_group: Option<usize> = None;
         let mut goto_op_code_indices_to_update: HashMap<usize, Vec<usize>> = HashMap::new();
         for (i, switch_block_group) in switch_block.switchBlockStatementGroup_all().iter().enumerate() {
             goto_op_code_indices_to_update.insert(i, vec![]);
@@ -1549,15 +1549,18 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
                         if_op_code_indices_to_update.push(if_index);
                         goto_op_code_indices_to_update.get_mut(&i).unwrap().push(goto_case_statement_index);
                     } else if label.Default().is_some() {
-                        default_index = Some(
-                            self.current_chunk().emit_op_code(OpCode::Else, self.compilation_details_from_context(ctx))
-                        );
-                        let goto_case_statement_index = self.current_chunk().emit_op_code(OpCode::Jump(0), self.compilation_details_from_context(label.as_ref()));
-                        goto_op_code_indices_to_update.get_mut(&i).unwrap().push(goto_case_statement_index);
+                        default_group = Some(i);
                     }
                 }
             }
         }
+        // Default comes after all cases, wherever it is written: a matching case wins
+        let default_index = default_group.map(|i| {
+            let default_index = self.current_chunk().emit_op_code(OpCode::Else, self.compilation_details_from_context(ctx));
+            let goto_default_statement_index = self.current_chunk().emit_op_code(OpCode::Jump(0), self.compilation_details_from_context(ctx));
+            goto_op_code_indices_to_update.get_mut(&i).unwrap().push(goto_default_statement_index);
+            default_index
+        });
         /*
          * 2. we iterate over all case statement block, collect their first code op index
          */
