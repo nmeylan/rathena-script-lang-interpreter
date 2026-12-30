@@ -4,6 +4,11 @@ compilationUnit
     :   translationUnit EOF
     ;
 
+// The body of a script or of a function, split from its file
+scriptBody
+    :   compoundStatement EOF
+    ;
+
 primaryExpression
     : True
     | False

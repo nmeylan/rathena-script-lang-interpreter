@@ -1,4 +1,4 @@
-use std::borrow::{Borrow, Cow};
+use std::borrow::Borrow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::default::Default;
@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use antlr_rust::common_token_stream::CommonTokenStream;
 use antlr_rust::error_listener::ErrorListener;
+use antlr_rust::error_strategy::DefaultErrorStrategy;
 use antlr_rust::errors::ANTLRError;
 use antlr_rust::InputStream;
 use antlr_rust::Parser;
@@ -33,6 +34,7 @@ use crate::parser::rathenascriptlanglexer::{self, *};
 use crate::parser::rathenascriptlangparser::{*};
 use crate::parser::rathenascriptlangvisitor::{*};
 use crate::util::file::read_script_file;
+use crate::util::script_file::{Body, declarations, DeclarationKind, unique_name, UniqueNames};
 
 // Labels below will be turned into functions
 const HOOK_LABEL: &[&str] = &[
@@ -74,6 +76,9 @@ pub struct Compiler {
     script_lines: Vec<String>,
     debug_flag: u64,
     type_checker: TypeChecker,
+    unique_names: UniqueNames,
+    // Line of the parsed text in its file, minus 1
+    line_offset: usize,
 }
 
 #[derive(Default)]
@@ -145,8 +150,10 @@ impl<'input, T: Recognizer<'input>> ErrorListener<'input, T> for SyntaxErrorList
     }
 }
 
+type ScriptParser<'input> = RathenaScriptLangParser<'input, CommonTokenStream<'input, RathenaScriptLangLexer<'input, InputStream<&'input str>>>, DefaultErrorStrategy<'input, RathenaScriptLangParserContextType>>;
+
 /// The tree of a script with syntax errors is incomplete: only the errors are returned.
-pub(crate) fn parse(script: &str) -> Result<Rc<CompilationUnitContextAll<'_>>, Vec<SyntaxError>> {
+fn parse<'input, T>(script: &'input str, rule: impl FnOnce(&mut ScriptParser<'input>) -> Result<T, ANTLRError>) -> Result<T, Vec<SyntaxError>> {
     let listener = SyntaxErrorListener::default();
     let mut lexer = RathenaScriptLangLexer::new(InputStream::new(script));
     lexer.remove_error_listeners();
@@ -155,7 +162,7 @@ pub(crate) fn parse(script: &str) -> Result<Rc<CompilationUnitContextAll<'_>>, V
     let mut parser = RathenaScriptLangParser::new(token_stream);
     parser.remove_error_listeners();
     parser.add_error_listener(Box::new(listener.clone()));
-    let tree = parser.compilationUnit();
+    let tree = rule(&mut parser);
     let syntax_errors = listener.0.take();
     if syntax_errors.is_empty() { Ok(tree.unwrap()) } else { Err(syntax_errors) }
 }
@@ -177,6 +184,8 @@ impl Compiler {
             script_lines: script_lines.clone(),
             debug_flag,
             type_checker: TypeChecker::new(debug_flag & DebugFlag::TypeChecker.value() == DebugFlag::TypeChecker.value(), script_lines),
+            unique_names: Default::default(),
+            line_offset: 0,
         }
     }
 
@@ -207,7 +216,40 @@ impl Compiler {
 
     pub fn compile_content_and_keep_state(&mut self, file_content: String) {
         self.script_lines = file_content.split('\n').map(|l| l.to_string()).collect::<Vec<String>>();
-        self.parse_and_visit(file_content.as_str());
+        for declaration in declarations(&file_content) {
+            self.line_offset = declaration.line - 1;
+            match declaration.kind {
+                DeclarationKind::Function { name, body } => self.compile_declaration(name, body, |compiler, details, body| compiler.compile_global_function(name.to_string(), details, body)),
+                DeclarationKind::Script { location, name, body, .. } => {
+                    let class_name = self.unique_names.add(name, location.as_ref());
+                    if class_name != unique_name(name) {
+                        println!("The unique name of \"{}\" is empty, not valid or already used in file \"{}\" at line \"l{}\". Renamed to \"{}\"", name, self.file_name, declaration.line, class_name);
+                    }
+                    self.compile_declaration(&class_name.clone(), body, |compiler, details, body| compiler.compile_class(class_name, details, body));
+                }
+                DeclarationKind::Unknown => {
+                    let error = CompilationError {
+                        error_type: CompilationErrorType::Syntax,
+                        message: "Syntax error: unknown line, expected fields separated by tabs, as in \"-<TAB>script<TAB>name<TAB>-1,{\".".to_string(),
+                        details: self.compilation_details_from_position(1, 0),
+                    };
+                    self.insert_error(&self.file_name, error);
+                }
+                DeclarationKind::Duplicate { .. } | DeclarationKind::Shop { .. } | DeclarationKind::MapLine => {}
+            }
+        }
+    }
+
+    // Parses the body of a script or of a function, alone
+    fn compile_declaration(&mut self, name: &str, body: Body, compile: impl FnOnce(&mut Self, CompilationDetail, &CompoundStatementContext)) {
+        let text = format!("{}{}", " ".repeat(body.column), body.text); // the columns of the file for its first line
+        match parse(&text, |parser| parser.scriptBody()) {
+            Ok(tree) => {
+                self.type_checker.reset_state();
+                compile(self, self.compilation_details_from_position(1, 0), &tree.compoundStatement().unwrap());
+            }
+            Err(syntax_errors) => self.register_syntax_errors(name, syntax_errors),
+        }
     }
 
     pub fn end_compilation(&mut self) -> (Vec<ClassFile>, HashMap<String, Vec<CompilationError>>) {
@@ -224,7 +266,10 @@ impl Compiler {
 
     pub fn compile(name: String, script: &str, native_function_list_file_path: &str, debug_flag: u64) -> Result<Vec<ClassFile>, Vec<CompilationError>> {
         let mut compiler = Compiler::new(name, script.to_string(), native_function_list_file_path, debug_flag);
-        compiler.parse_and_visit(script);
+        match parse(script, |parser| parser.compilationUnit()) {
+            Ok(tree) => compiler.visit_compilationUnit(&tree),
+            Err(syntax_errors) => compiler.register_syntax_errors(&compiler.file_name, syntax_errors),
+        }
 
         for class in compiler.classes.iter() {
             Self::add_hook_functions(class);
@@ -436,13 +481,6 @@ impl Compiler {
         self.current_class().set_current_declared_function_index(enclosing_function_index);
     }
 
-    fn parse_and_visit(&mut self, script: &str) {
-        match parse(script) {
-            Ok(tree) => self.visit_compilationUnit(&tree),
-            Err(syntax_errors) => self.register_syntax_errors(&self.file_name, syntax_errors),
-        }
-    }
-
     fn register_syntax_errors(&self, error_key: &str, syntax_errors: Vec<SyntaxError>) {
         for syntax_error in syntax_errors {
             let error = CompilationError {
@@ -459,6 +497,7 @@ impl Compiler {
     }
 
     fn compilation_details_from_position(&self, line: usize, column: usize) -> CompilationDetail {
+        let line = line + self.line_offset;
         CompilationDetail {
             file_name: self.file_name.to_string(),
             start_line: line,
@@ -472,11 +511,11 @@ impl Compiler {
     fn compilation_details_from_context<'input>(&self, node: &(dyn RathenaScriptLangParserContext<'input> + 'input)) -> CompilationDetail {
         CompilationDetail {
             file_name: self.file_name.to_string(),
-            start_line: node.start().get_line() as usize,
+            start_line: node.start().get_line() as usize + self.line_offset,
             start_column: node.start().get_column() as usize,
-            end_line: node.stop().get_line() as usize,
+            end_line: node.stop().get_line() as usize + self.line_offset,
             end_column: node.stop().get_column() as usize,
-            text: self.script_lines[node.start().get_line() as usize - 1].clone(),
+            text: self.script_lines[node.start().get_line() as usize + self.line_offset - 1].clone(),
         }
     }
 
@@ -850,7 +889,7 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
             self.current_chunk().emit_op_code(LoadConstant(reference), self.compilation_details_from_context(ctx));
         }
         if ctx.Number().is_some() {
-            let Some(value) = parse_number_checked(&ctx.get_text()) else {
+            let Some(value) = parse_number(&ctx.get_text()) else {
                 self.register_error(CompilationErrorType::Generic, ctx, format!("Number \"{}\" does not fit in 32 bits.", ctx.get_text()));
                 return;
             };
@@ -1715,12 +1754,8 @@ impl<'input> RathenaScriptLangVisitor<'input> for Compiler {
     }
 }
 
-pub fn parse_number(num: Cow<str>) -> i32 {
-    parse_number_checked(&num).unwrap_or_else(|| panic!("Expected number to be i32, but was {}", num))
-}
-
 /// None when the number does not fit in 32 bits
-fn parse_number_checked(num: &str) -> Option<i32> {
+fn parse_number(num: &str) -> Option<i32> {
     let (sign, digits) = num.strip_prefix('-').map_or((1, num), |digits| (-1, digits));
     let value = if digits.starts_with("0x") || digits.starts_with("0X") {
         i64::from_str_radix(&digits[2..], 16)

@@ -16,6 +16,12 @@ pub trait RathenaScriptLangVisitor<'input>: ParseTreeVisitor<'input,RathenaScrip
 	fn visit_compilationUnit(&mut self, ctx: &CompilationUnitContext<'input>) { self.visit_children(ctx) }
 
 	/**
+	 * Visit a parse tree produced by {@link RathenaScriptLangParser#scriptBody}.
+	 * @param ctx the parse tree
+	 */
+	fn visit_scriptBody(&mut self, ctx: &ScriptBodyContext<'input>) { self.visit_children(ctx) }
+
+	/**
 	 * Visit a parse tree produced by {@link RathenaScriptLangParser#primaryExpression}.
 	 * @param ctx the parse tree
 	 */
@@ -449,6 +455,14 @@ pub trait RathenaScriptLangVisitorCompat<'input>:ParseTreeVisitorCompat<'input, 
 	 * @param ctx the parse tree
 	 */
 		fn visit_compilationUnit(&mut self, ctx: &CompilationUnitContext<'input>) -> Self::Return {
+			self.visit_children(ctx)
+		}
+
+	/**
+	 * Visit a parse tree produced by {@link RathenaScriptLangParser#scriptBody}.
+	 * @param ctx the parse tree
+	 */
+		fn visit_scriptBody(&mut self, ctx: &ScriptBodyContext<'input>) -> Self::Return {
 			self.visit_children(ctx)
 		}
 
@@ -1028,6 +1042,11 @@ where
 {
 	fn visit_compilationUnit(&mut self, ctx: &CompilationUnitContext<'input>){
 		let result = <Self as RathenaScriptLangVisitorCompat>::visit_compilationUnit(self, ctx);
+        *<Self as ParseTreeVisitorCompat>::temp_result(self) = result;
+	}
+
+	fn visit_scriptBody(&mut self, ctx: &ScriptBodyContext<'input>){
+		let result = <Self as RathenaScriptLangVisitorCompat>::visit_scriptBody(self, ctx);
         *<Self as ParseTreeVisitorCompat>::temp_result(self) = result;
 	}
 

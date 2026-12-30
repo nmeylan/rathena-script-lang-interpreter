@@ -15,6 +15,16 @@ fn enter_compilationUnit(&mut self, _ctx: &CompilationUnitContext<'input>) { }
  */
 fn exit_compilationUnit(&mut self, _ctx: &CompilationUnitContext<'input>) { }
 /**
+ * Enter a parse tree produced by {@link RathenaScriptLangParser#scriptBody}.
+ * @param ctx the parse tree
+ */
+fn enter_scriptBody(&mut self, _ctx: &ScriptBodyContext<'input>) { }
+/**
+ * Exit a parse tree produced by {@link RathenaScriptLangParser#scriptBody}.
+ * @param ctx the parse tree
+ */
+fn exit_scriptBody(&mut self, _ctx: &ScriptBodyContext<'input>) { }
+/**
  * Enter a parse tree produced by {@link RathenaScriptLangParser#primaryExpression}.
  * @param ctx the parse tree
  */

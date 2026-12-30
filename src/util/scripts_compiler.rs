@@ -1,19 +1,22 @@
 use std::collections::HashMap;
 use std::default::Default;
-use std::mem;
 use std::path::Path;
-
-use antlr_rust::parser_rule_context::ParserRuleContext;
-use antlr_rust::token::Token;
-use antlr_rust::tree::{ParseTree, ParseTreeVisitor, Tree};
 
 use crate::lang::value::Value;
 use crate::lang::chunk::ClassFile;
-use crate::lang::compiler::{Compiler, parse, parse_number};
+use crate::lang::compiler::Compiler;
 use crate::lang::error::CompilationError;
-use crate::parser::rathenascriptlangparser::{NpcInitializationContext, NpcInitializationContextAttrs, NpcShopDiscountContextAttrs, NpcShopItemContextAttrs, NpcShopPriceContextAttrs, RathenaScriptLangParserContextType, ScriptDirContextAttrs, ScriptInitializationContext, ScriptInitializationContextAttrs, ScriptSpriteContextAttrs, ScriptXPosContextAttrs, ScriptYPosContextAttrs};
-use crate::parser::rathenascriptlangvisitor::RathenaScriptLangVisitor;
 use crate::util::file::read_script_file;
+use crate::util::script_file::{declarations, DeclarationKind, Location, UniqueNames};
+
+/// State of an npc when the server starts, e.g: script(CLOAKED)
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ScriptState {
+    Enabled,
+    Cloaked,
+    Hidden,
+    Disabled,
+}
 
 pub struct Script {
     pub name: String,
@@ -27,23 +30,17 @@ pub struct Script {
     pub class_name: String,
     pub constructor_args: Vec<Value>,
     pub class_reference: u64,
-}
-
-pub struct ScriptVisitor {
-    scripts: Vec<Script>,
-    pub file_content: Vec<String>,
+    pub state: ScriptState,
 }
 
 pub fn compile(paths: Vec<String>, native_function_list_file_path: &str, debug_flag: u64) -> (Vec<Script>, Vec<ClassFile>, HashMap<String, Vec<CompilationError>>) {
     let mut compiler = Compiler::new(Default::default(), Default::default(), native_function_list_file_path, debug_flag);
-    let mut scripts = Vec::<Script>::new();
+    let mut scripts = visit(&paths);
     for path in paths.iter() {
-        let path = Path::new(path);
-        scripts.extend(visit(path));
-        compiler.compile_file_and_keep_state(path);
+        compiler.compile_file_and_keep_state(Path::new(path));
     }
     compiler.file_name = String::from("server_internal");
-    compiler.compile_content_and_keep_state(r#"- script ErrorScript -1,{ mes "^FF0000 This NPC has a compilation error.", "Check server logs for error details.^000000"; close;}"#.to_string());
+    compiler.compile_content_and_keep_state(r#"-	script	ErrorScript	-1,{ mes "^FF0000 This NPC has a compilation error.", "Check server logs for error details.^000000"; close;}"#.to_string());
     let (mut class_files, errors) = compiler.end_compilation();
     let classes_in_error = errors.iter().map(|(k, _)| k.clone()).collect::<Vec<String>>();
     classes_in_error.iter().for_each(|k| println!("in error -> {}", k));
@@ -63,90 +60,85 @@ pub fn compile(paths: Vec<String>, native_function_list_file_path: &str, debug_f
     (scripts, class_files, errors)
 }
 
-pub fn visit(path: &Path) -> Vec<Script> {
-    let file_content = read_script_file(path);
-    let Ok(tree) = parse(&file_content) else {
-        return vec![]; // the compiler reports the syntax errors
-    };
-    let mut script_visitor = ScriptVisitor { scripts: vec![], file_content: file_content.split('\n').map(|l| l.to_string()).collect::<Vec<String>>() };
-    script_visitor.visit_compilationUnit(&tree);
-    mem::take(&mut script_visitor.scripts)
-}
-
-impl<'input> ParseTreeVisitor<'input, RathenaScriptLangParserContextType> for ScriptVisitor {}
-
-impl<'input> RathenaScriptLangVisitor<'input> for ScriptVisitor {
-    fn visit_scriptInitialization(&mut self, ctx: &ScriptInitializationContext<'input>) {
-        if ctx.scriptLocation().is_some() {
-            let script_declaration = self.file_content[ctx.start().line as usize - 1].clone();
-            let script_name = script_declaration.split('\t').collect::<Vec<&str>>()[2].to_string();
-            let sprite = if ctx.scriptSprite_all().get(0).unwrap().Number().is_some() {
-                ctx.scriptSprite_all().get(0).unwrap().Number().unwrap().symbol.text.to_string()
-            } else {
-                ctx.scriptSprite_all().get(0).unwrap().Identifier().unwrap().symbol.text.to_string()
-            };
-            self.scripts.push(Script {
-                name: script_name,
-                x_pos: parse_number(ctx.scriptXPos().unwrap().Number().unwrap().symbol.text.clone()) as usize,
-                y_pos: parse_number(ctx.scriptYPos().unwrap().Number().unwrap().symbol.text.clone()) as usize,
-                dir: parse_number(ctx.scriptDir().unwrap().Number().unwrap().symbol.text.clone()) as usize,
-                map: ctx.scriptLocation().unwrap().get_text(),
-                sprite,
-                x_size: 0,
-                y_size: 0,
-                class_name: ctx.scriptName().unwrap().get_text(),
-                constructor_args: vec![],
-                class_reference: 0,
-            });
-        }
-    }
-    fn visit_npcInitialization(&mut self, ctx: &NpcInitializationContext<'input>) {
-        if ctx.scriptLocation().is_some() {
-            let script_declaration = self.file_content[ctx.start().line as usize - 1].clone();
-            let script_name = script_declaration.split('\t').collect::<Vec<&str>>()[2].to_string();
-            let script_type = script_declaration.split('\t').collect::<Vec<&str>>()[1].to_string();
-            let sprite = ctx.scriptSprite_all().get(0).unwrap().get_child(0).as_ref().unwrap().get_text();
-            let class_name = if script_type == "shop" {
-                String::from("ShopTemplate")
-            } else {
-                ctx.scriptName_all().get(0).unwrap().get_text()
-            };
-            let constructor_args = if script_type == "shop" {
-                let mut args = vec![];
-                match ctx.npcShopDiscount() {
-                    Some(discount) => {
-                        args.push(Value::new_number(parse_number(discount.Number().unwrap().symbol.text.clone())));
-                    }
-                    _ => {
-                        args.push(Value::new_number(-1));
-                    }
+/// Gives a Script for each script, duplicate and shop on a map. The files are given all at once: a duplicate has the state of its source, which can be in another file.
+pub fn visit(paths: &[String]) -> Vec<Script> {
+    let mut unique_names = UniqueNames::default();
+    let mut states = HashMap::<String, ScriptState>::new(); // class name -> state
+    let mut scripts = Vec::<Script>::new();
+    for path in paths.iter() {
+        let file_content = read_script_file(Path::new(path));
+        for declaration in declarations(&file_content) {
+            let (location, name, sprite, class_name, constructor_args) = match declaration.kind {
+                DeclarationKind::Script { location, state, name, sprite, .. } => {
+                    let class_name = unique_names.add(name, location.as_ref());
+                    let state = script_state(state).unwrap_or_else(|| {
+                        println!("Invalid npc state \"{}\" in file \"{}\" at line \"l{}\", defaulting to visible", state, path, declaration.line);
+                        ScriptState::Enabled
+                    });
+                    states.insert(class_name.clone(), state);
+                    (location, name, sprite, class_name, vec![])
                 }
-                for (i, item) in ctx.npcShopItem_all().iter().enumerate() {
-                    args.push(Value::new_number(parse_number(item.Number().unwrap().symbol.text.clone())));
-                    let price = ctx.npcShopPrice(i).unwrap();
-                    if price.Minus().is_some() {
-                        args.push(Value::new_number(-parse_number(price.Number().unwrap().symbol.text.clone())));
-                    } else {
-                        args.push(Value::new_number(parse_number(price.Number().unwrap().symbol.text.clone())));
-                    }
-                }
-                args
-            } else {
-                vec![]
+                DeclarationKind::Duplicate { location, source, name, sprite } => (location, name, sprite, source.to_string(), vec![]),
+                DeclarationKind::Shop { location, name, sprite, items } => (location, name, sprite, String::from("ShopTemplate"), shop_arguments(items)),
+                _ => continue,
             };
-            self.scripts.push(Script {
-                name: script_name,
-                x_pos: parse_number(ctx.scriptXPos().unwrap().Number().unwrap().symbol.text.clone()) as usize,
-                y_pos: parse_number(ctx.scriptYPos().unwrap().Number().unwrap().symbol.text.clone()) as usize,
-                dir: parse_number(ctx.scriptDir().unwrap().Number().unwrap().symbol.text.clone()) as usize,
-                map: ctx.scriptLocation().unwrap().get_text(),
-                sprite,
+            let Some(Location { map, x, y, dir }) = location else {
+                continue;
+            };
+            scripts.push(Script {
+                name: name.to_string(),
+                x_pos: x,
+                y_pos: y,
+                dir,
+                map: map.to_string(),
+                sprite: sprite.to_string(),
                 x_size: 0,
                 y_size: 0,
                 class_name,
                 constructor_args,
                 class_reference: 0,
+                state: ScriptState::Enabled,
             });
         }
     }
+    scripts.iter_mut().for_each(|script| script.state = states.get(&script.class_name).copied().unwrap_or(ScriptState::Enabled));
+    scripts
+}
+
+/// None for an unknown state. `state` is the text after "script", e.g. "(CLOAKED)"
+fn script_state(state: &str) -> Option<ScriptState> {
+    if state.is_empty() {
+        return Some(ScriptState::Enabled);
+    }
+    let state_name = state.strip_prefix('(')?.strip_suffix(')')?;
+    if state_name.eq_ignore_ascii_case("CLOAKED") {
+        Some(ScriptState::Cloaked)
+    } else if state_name.eq_ignore_ascii_case("HIDDEN") {
+        Some(ScriptState::Hidden)
+    } else if state_name.eq_ignore_ascii_case("DISABLED") {
+        Some(ScriptState::Disabled)
+    } else {
+        None
+    }
+}
+
+/// Discount (-1 when absent), then each item and its price. `items` is e.g. "yes,501:-1,502:50"
+fn shop_arguments(items: &str) -> Vec<Value> {
+    let mut entries = items.split(',').peekable();
+    let discount = match entries.next_if(|entry| !entry.contains(':')) {
+        Some(discount) if discount.trim().eq_ignore_ascii_case("yes") => 1,
+        Some(discount) if discount.trim().eq_ignore_ascii_case("no") => 0,
+        Some(discount) => discount.trim().parse::<i32>().unwrap_or(-1),
+        None => -1,
+    };
+    let mut arguments = vec![Value::new_number(discount)];
+    for entry in entries {
+        // A comment can follow the last price
+        let Some((item, price)) = entry.split_once(':') else { break; };
+        let price_end = price.char_indices().find(|(index, c)| !(c.is_ascii_digit() || (*index == 0 && *c == '-'))).map_or(price.len(), |(index, _)| index);
+        let (Ok(item), Ok(price)) = (item.trim().parse::<i32>(), price[..price_end].parse::<i32>()) else { break; };
+        arguments.push(Value::new_number(item));
+        arguments.push(Value::new_number(price));
+    }
+    arguments
 }
